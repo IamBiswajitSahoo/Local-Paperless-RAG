@@ -560,13 +560,15 @@ dependencies = [
 - [x] `scripts/check_health.py` — verify reachability of Ollama, Paperless, Postgres + model checks
 
 ### Phase 2 — LangGraph Agent
-- [ ] `agent/state.py` — `RetrievalState` TypedDict
-- [ ] `agent/tools/paperless_tools.py` — `@tool` search + download
-- [ ] `agent/nodes/search_node.py` — ReAct search loop
-- [ ] `agent/nodes/tier1_routing.py` — structured output document routing
-- [ ] `agent/nodes/tier2_navigation.py` — structured output section navigation
-- [ ] `agent/nodes/tier3_extraction.py` — final answer synthesis
-- [ ] `agent/graph.py` — assemble full LangGraph graph
+- [x] `agent/state.py` — `RetrievalState` TypedDict with `Annotated` reducers
+- [x] `agent/schemas.py` — Pydantic schemas: `Tier1Output`, `Tier2Output` for structured LLM output
+- [x] `agent/prompts/` — system + user prompts for search, tier1, tier2, tier3
+- [x] `agent/tools/paperless_tools.py` — `@tool` search + download with full extraction pipeline
+- [x] `agent/nodes/search_node.py` — ReAct search loop with `bind_tools()`
+- [x] `agent/nodes/tier1_routing.py` — structured output document routing with lazy ingestion
+- [x] `agent/nodes/tier2_navigation.py` — structured output section navigation with on-demand sectioning
+- [x] `agent/nodes/tier3_extraction.py` — page content assembly + final answer synthesis
+- [x] `agent/graph.py` — full LangGraph graph: search → tools (ReAct) → extract_hits → tier1 → tier2 → tier3 → END
 
 ### Phase 3 — Open WebUI Integration
 - [ ] `pipelines/paperless_rag_pipeline.py` — Pipeline class

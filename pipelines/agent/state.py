@@ -1,1 +1,29 @@
-"""LangGraph RetrievalState — placeholder for Phase 2."""
+"""LangGraph RetrievalState for the 3-tier RAG pipeline."""
+
+import operator
+from typing import Annotated, TypedDict
+
+from langchain_core.messages import BaseMessage
+
+
+class RetrievalState(TypedDict):
+    # Input
+    query: str
+
+    # Search phase (tool-calling ReAct loop)
+    messages: Annotated[list[BaseMessage], operator.add]
+    paperless_hits: list[dict]
+
+    # Tier 1
+    selected_doc_ids: list[str]
+    tier1_reasoning: str
+
+    # Tier 2
+    selected_section_ids: list[str]
+    tier2_reasoning: str
+
+    # Tier 3
+    final_answer: str
+
+    # Observability
+    reasoning_trace: Annotated[list[dict], operator.add]
