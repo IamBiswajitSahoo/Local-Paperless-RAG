@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,8 +25,8 @@ class DocumentStore:
         page_count: int | None = None,
         is_scanned: bool | None = None,
         paperless_updated_at: datetime | None = None,
-    ) -> Document:
-        stmt = pg_insert(Document).values(
+    ) -> None:
+        stmt = pg_insert(Document.__table__).values(
             doc_id=doc_id,
             title=title,
             summary=summary,
@@ -54,7 +54,6 @@ class DocumentStore:
         )
         await self.session.execute(stmt)
         await self.session.commit()
-        return await self.get_document(doc_id)
 
     async def get_document(self, doc_id: str) -> Document | None:
         result = await self.session.execute(select(Document).where(Document.doc_id == doc_id))
@@ -65,17 +64,20 @@ class DocumentStore:
         return list(result.scalars().all())
 
     async def document_exists(self, doc_id: str) -> bool:
-        doc = await self.get_document(doc_id)
-        return doc is not None
+        result = await self.session.execute(
+            select(func.count()).select_from(Document).where(Document.doc_id == doc_id)
+        )
+        return result.scalar() > 0
 
     # ── Section CRUD ─────────────────────────────────────────────
 
     async def upsert_sections(self, doc_id: str, sections: list[dict]) -> list[Section]:
         """Insert or replace all sections for a document."""
-        # Delete existing sections (cascade deletes pages linked to them)
-        existing = await self.get_sections_for_doc(doc_id)
-        for s in existing:
-            await self.session.delete(s)
+        # Delete existing sections via raw SQL to avoid ORM cascade issues
+        await self.session.execute(
+            text("DELETE FROM sections WHERE doc_id = :doc_id"),
+            {"doc_id": doc_id},
+        )
         await self.session.flush()
 
         result = []
@@ -112,8 +114,8 @@ class DocumentStore:
         image_descriptions: list[str] | None = None,
         source: str | None = None,
         content_embedding: list[float] | None = None,
-    ) -> Page:
-        stmt = pg_insert(Page).values(
+    ) -> None:
+        stmt = pg_insert(Page.__table__).values(
             doc_id=doc_id,
             page_num=page_num,
             section_id=section_id,
@@ -134,7 +136,6 @@ class DocumentStore:
         )
         await self.session.execute(stmt)
         await self.session.commit()
-        return await self.get_page(doc_id, page_num)
 
     async def get_page(self, doc_id: str, page_num: int) -> Page | None:
         result = await self.session.execute(

@@ -14,11 +14,21 @@ async def get_session() -> AsyncSession:
 
 
 async def run_migrations() -> None:
-    """Execute the initial SQL migration against the database."""
+    """Execute the initial SQL migration against the database.
+
+    asyncpg cannot run multiple statements in a single prepared statement,
+    so we split on semicolons and execute each statement individually.
+    """
     from pathlib import Path
 
     migration_file = Path(__file__).parent / "migrations" / "001_initial.sql"
     sql = migration_file.read_text()
 
+    # Strip SQL comments, then split into individual statements
+    lines = [line for line in sql.splitlines() if not line.strip().startswith("--")]
+    cleaned = "\n".join(lines)
+    statements = [s.strip() for s in cleaned.split(";") if s.strip()]
+
     async with engine.begin() as conn:
-        await conn.exec_driver_sql(sql)
+        for stmt in statements:
+            await conn.exec_driver_sql(stmt)

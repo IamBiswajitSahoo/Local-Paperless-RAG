@@ -25,5 +25,8 @@ class RetrievalState(TypedDict):
     # Tier 3
     final_answer: str
 
+    # Fallback tracking
+    _did_paperless_fallback: bool
+
     # Observability
     reasoning_trace: Annotated[list[dict], operator.add]

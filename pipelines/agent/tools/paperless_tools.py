@@ -2,6 +2,7 @@
 
 import logging
 import os
+from datetime import datetime
 
 from langchain_core.tools import tool
 
@@ -25,6 +26,90 @@ def _get_paperless_client() -> PaperlessClient:
 
 
 @tool
+async def ask_user(
+    question: str,
+    document_name: str | None = None,
+    document_type: str | None = None,
+    tags: list[str] | None = None,
+    correspondent: str | None = None,
+) -> dict:
+    """Ask the user for more information to help find the right document.
+
+    Call this tool when search results are empty or irrelevant after 2+ attempts.
+    Pre-fill any fields you can guess from the query, leave others as None.
+    The user will confirm or correct each field.
+
+    Args:
+        question: Brief explanation of why you need more info.
+        document_name: Your best guess at the document name/title, or None.
+        document_type: Your best guess at the type (e.g. "Invoice", "Bill", "Manual"), or None.
+        tags: Any tags you think might apply, or None.
+        correspondent: Your best guess at who sent/issued the document, or None.
+
+    Returns:
+        Dict with the user's confirmed/corrected values for each field.
+    """
+    # Placeholder — the graph intercepts this tool call via interrupt()
+    return {}
+
+
+@tool
+async def search_local_index(query: str) -> list[dict]:
+    """Search the local document index for already-indexed documents matching the query.
+
+    ALWAYS call this FIRST before searching paperless-ngx. If relevant documents
+    are found here, there is no need to call search_paperless.
+
+    Results include a relevance score. Title matches are weighted 3x more than
+    tag/summary matches. Only documents with score >= 2 are returned to avoid
+    false positives from incidental keyword overlap.
+
+    Args:
+        query: Keywords to match against document titles and summaries.
+
+    Returns:
+        List of indexed documents with id, title, type, tags, summary, and page_count.
+        Empty list if no strong matches found — you should then try search_paperless.
+    """
+    query_lower = query.lower()
+    keywords = query_lower.split()
+
+    async with async_session() as session:
+        store = DocumentStore(session)
+        all_docs = await store.get_all_documents()
+
+    results = []
+    for doc in all_docs:
+        title_lower = (doc.title or "").lower()
+        summary_lower = (doc.summary or "").lower()
+        tags_lower = " ".join(doc.tags).lower() if doc.tags else ""
+
+        # Title matches are the primary signal
+        title_matches = sum(1 for kw in keywords if kw in title_lower)
+        title_score = title_matches * 3
+        summary_score = sum(1 for kw in keywords if kw in summary_lower)
+        tag_score = sum(1 for kw in keywords if kw in tags_lower)
+        total_score = title_score + summary_score + tag_score
+
+        # Require at least one title keyword match to avoid tag-only false positives
+        if title_matches >= 1 and total_score >= 2:
+            results.append({
+                "id": doc.doc_id,
+                "title": doc.title,
+                "type": doc.doc_type,
+                "tags": doc.tags,
+                "correspondent": doc.correspondent,
+                "page_count": doc.page_count,
+                "summary": doc.summary[:200],
+                "relevance_score": total_score,
+                "already_indexed": True,
+            })
+
+    results.sort(key=lambda x: x["relevance_score"], reverse=True)
+    return results[:10]
+
+
+@tool
 async def search_paperless(query: str) -> list[dict]:
     """Search paperless-ngx for documents matching the query.
 
@@ -33,18 +118,29 @@ async def search_paperless(query: str) -> list[dict]:
 
     Returns:
         List of document metadata dicts with id, title, tags, correspondent, etc.
+        Names are resolved from IDs for tags, correspondents, and document types.
     """
     client = _get_paperless_client()
     try:
+        # Build lookup caches for name resolution
+        all_tags = await client.get_tags()
+        tag_map = {t.id: t.name for t in all_tags}
+
+        all_correspondents = await client.get_correspondents()
+        corr_map = {c.id: c.name for c in all_correspondents}
+
+        all_doc_types = await client.get_document_types()
+        dtype_map = {dt.id: dt.name for dt in all_doc_types}
+
         result = await client.search_documents(query, page_size=10)
         hits = []
         for doc in result.results:
             hits.append({
                 "id": doc.id,
                 "title": doc.title,
-                "correspondent": doc.correspondent,
-                "document_type": doc.document_type,
-                "tags": doc.tags,
+                "correspondent": corr_map.get(doc.correspondent, doc.correspondent),
+                "document_type": dtype_map.get(doc.document_type, doc.document_type),
+                "tags": [tag_map.get(t, t) for t in doc.tags],
                 "page_count": doc.page_count,
                 "created": doc.created,
             })
@@ -155,7 +251,7 @@ async def download_and_extract_document(doc_id: int) -> str:
                 correspondent=correspondent_name,
                 page_count=paperless_doc.page_count,
                 is_scanned=(fast_type != DocType.PAPERLESS_CACHE),
-                paperless_updated_at=paperless_doc.modified,
+                paperless_updated_at=_parse_datetime(paperless_doc.modified),
             )
 
             # Store sections
@@ -189,6 +285,15 @@ async def download_and_extract_document(doc_id: int) -> str:
 
 
 # ── Helpers ──────────────────────────────────────────────────
+
+
+def _parse_datetime(value: str | datetime | None) -> datetime | None:
+    """Parse an ISO datetime string from the paperless API into a datetime object."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(value)
 
 
 async def _resolve_tag_names(client: PaperlessClient, tag_ids: list[int]) -> list[str]:

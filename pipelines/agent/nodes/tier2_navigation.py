@@ -9,6 +9,7 @@ from langchain_ollama import ChatOllama
 from agent.prompts.tier2 import TIER2_SYSTEM, TIER2_USER
 from agent.schemas import Tier2Output
 from agent.state import RetrievalState
+from agent.tools.paperless_tools import download_and_extract_document
 from extraction.sectioner import build_sections
 from store.db import async_session
 from store.document_store import DocumentStore
@@ -35,8 +36,19 @@ async def tier2_navigation(state: RetrievalState) -> dict:
 
         for doc_id in selected_doc_ids:
             doc = await store.get_document(doc_id)
+
+            # Lazy ingestion: only extract docs that tier1 selected
             if not doc:
-                logger.warning("Document %s not found in store", doc_id)
+                logger.info("Lazy-indexing selected document %s", doc_id)
+                try:
+                    await download_and_extract_document.ainvoke({"doc_id": int(doc_id)})
+                    doc = await store.get_document(doc_id)
+                except Exception:
+                    logger.error("Failed to index document %s, skipping", doc_id)
+                    continue
+
+            if not doc:
+                logger.warning("Document %s not found after indexing, skipping", doc_id)
                 continue
 
             sections = await store.get_sections_for_doc(doc_id)

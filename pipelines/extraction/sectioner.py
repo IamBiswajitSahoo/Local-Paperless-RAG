@@ -72,8 +72,13 @@ def detect_toc(page_texts: list[str], max_pages: int = 3) -> list[SectionInfo] |
     # Sort by page number and build sections
     entries.sort(key=lambda e: e[1])
     total_pages = len(page_texts)
-    sections: list[SectionInfo] = []
 
+    # Validate: discard entries with page numbers outside the valid range
+    entries = [(label, pn) for label, pn in entries if 0 <= pn < total_pages]
+    if len(entries) < 3:
+        return None
+
+    sections: list[SectionInfo] = []
     for i, (label, start_page) in enumerate(entries):
         end_page = entries[i + 1][1] - 1 if i + 1 < len(entries) else total_pages - 1
         end_page = min(end_page, total_pages - 1)
@@ -121,14 +126,20 @@ async def detect_boundaries_llm(page_texts: list[str]) -> list[SectionInfo] | No
 
 
 def _parse_boundary_output(output: str, total_pages: int) -> list[SectionInfo]:
-    """Parse LLM boundary detection output."""
+    """Parse LLM boundary detection output, validating page numbers are in range."""
     pattern = re.compile(r"SECTION:\s*(.+?)\s*\|\s*START:\s*(\d+)\s*\|\s*END:\s*(\d+)")
     sections: list[SectionInfo] = []
 
     for match in pattern.finditer(output):
         label = match.group(1).strip()
         start = int(match.group(2))
-        end = min(int(match.group(3)), total_pages - 1)
+        end = int(match.group(3))
+
+        # Discard entries with page numbers outside the valid range
+        if start >= total_pages or end >= total_pages or start < 0 or end < 0:
+            continue
+
+        end = min(end, total_pages - 1)
         sections.append(SectionInfo(label=label, page_start=start, page_end=end))
 
     return sections
@@ -183,6 +194,18 @@ async def _summarize_group(text: str, start: int, end: int) -> str:
 
 async def build_sections(page_texts: list[str]) -> list[SectionInfo]:
     """Build sections using the priority strategy: TOC → LLM boundaries → fixed groups."""
+    total_pages = len(page_texts)
+
+    # Short-circuit: single-page or very small documents don't need sectioning
+    if total_pages <= 2:
+        summary = page_texts[0][:200].strip() if page_texts else ""
+        return [SectionInfo(
+            label=f"Full document ({total_pages} page{'s' if total_pages > 1 else ''})",
+            page_start=0,
+            page_end=total_pages - 1,
+            summary=summary,
+        )]
+
     # Strategy 1: TOC
     toc_sections = detect_toc(page_texts)
     if toc_sections:
