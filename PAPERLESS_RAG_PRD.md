@@ -88,11 +88,12 @@ After deploying the two new services, connect Pipelines to your existing Open We
 
 ```
 paperless-rag/
+├── pyproject.toml                      # uv project — all dependencies
+├── uv.lock
 ├── docker-compose.yml
 ├── .env.example
 ├── pipelines/
-│   ├── Dockerfile
-│   ├── requirements.txt
+│   ├── Dockerfile                      # Uses uv sync for dependency install
 │   ├── main.py                        # Uvicorn entrypoint (Open WebUI Pipelines)
 │   ├── pipelines/
 │   │   └── paperless_rag_pipeline.py  # Open WebUI Pipeline class
@@ -117,9 +118,10 @@ paperless-rag/
 │   │       └── tier3.py
 │   ├── extraction/
 │   │   ├── __init__.py
-│   │   ├── router.py                  # Scanned vs digital vs hybrid detection
+│   │   ├── router.py                  # Scanned vs digital detection (image-coverage analysis)
 │   │   ├── digital.py                 # PyMuPDF text + image extraction
-│   │   ├── scanned.py                 # pdf2image + PaddleOCR pipeline
+│   │   ├── ocr.py                     # PaddleOCR PPStructureV3 service (GPU auto-detect, singleton)
+│   │   ├── scanned.py                 # pdf2image + PaddleOCR pipeline (markdown output)
 │   │   ├── vision.py                  # LLaVA vision LLM image descriptions
 │   │   └── sectioner.py               # Page grouping / TOC-based sectioning
 │   ├── store/
@@ -131,7 +133,8 @@ paperless-rag/
 │   │   └── document_store.py          # CRUD + upsert methods
 │   └── paperless/
 │       ├── __init__.py
-│       └── client.py                  # Async httpx paperless-ngx API client
+│       ├── models.py                  # Pydantic models for paperless-ngx API responses
+│       └── client.py                  # Async httpx paperless-ngx API client (from LocalRAG)
 └── scripts/
     ├── warm_index.py                  # Optional: pre-index all existing docs
     └── check_health.py                # Verify all services reachable
@@ -226,11 +229,20 @@ For each document:
 
   2. Download original PDF
      └── Open with PyMuPDF
-         └── Count pages where get_text() returns < 50 chars
-             ├── > 60% empty → SCANNED
-             ├── < 40% empty → DIGITAL
+         └── Classify each page via image-coverage analysis:
+             ├── Image coverage > 85% of page area → SCANNED
+             ├── Has extractable text → DIGITAL
+             ├── Has images but no text → SCANNED
+             └── No images, no text → DIGITAL (blank page)
+         └── Aggregate page classifications:
+             ├── > 60% scanned pages → SCANNED
+             ├── < 40% scanned pages → DIGITAL
              └── else → MIXED (handle page by page)
 ```
+
+Image-coverage analysis (adapted from LocalRAG `PDFUtilities`) is more robust than
+simple character counting — it correctly handles pages with embedded images overlaying
+text layers, which are common in scanned-then-OCR'd PDFs.
 
 ### Digital PDF (`digital.py`)
 - **Library**: PyMuPDF (`fitz`)
@@ -238,10 +250,14 @@ For each document:
 - Extract embedded images via `page.get_images()` + `doc.extract_image(xref)`
 - Pass extracted images to Vision LLM if they contain diagrams/labels
 
-### Scanned PDF (`scanned.py`)
-- **Library**: `pdf2image` (poppler) + `PaddleOCR`
+### Scanned PDF (`scanned.py`) + OCR Service (`ocr.py`)
+- **Library**: `pdf2image` (poppler) + `PaddleOCR` via `PPStructureV3`
+- **OCR service** (`ocr.py`): singleton `PaddleOCRService` adapted from LocalRAG — GPU/CPU
+  auto-detection via `paddle.device`, instantiated once at startup (~2GB model load)
+- Uses `PPStructureV3` for structured extraction: tables → HTML → markdown, layout-aware
+  parsing, with plain OCR text as fallback
 - Render at 200 DPI (balance speed vs quality for 30-40 page docs)
-- PaddleOCR preferred over Tesseract: better with rotated/noisy scans, table detection
+- OCR is synchronous — wrapped in `asyncio.run_in_executor()` for async compatibility
 - Detect diagram pages by grayscale std deviation heuristic (`arr.std() > 60`)
 - Diagram pages → send full rasterized page to Vision LLM
 
@@ -482,37 +498,42 @@ volumes:
 
 ---
 
-## Key Dependencies (`requirements.txt`)
+## Key Dependencies (`pyproject.toml`)
 
-```
-# LangGraph + LangChain
-langgraph>=0.2
-langchain>=0.3
-langchain-ollama>=0.2
-langchain-core>=0.3
+Managed via **uv** — install with `uv sync`.
 
-# Open WebUI Pipelines
-open-webui-pipelines
+```toml
+dependencies = [
+    # LangGraph + LangChain
+    "langgraph>=1.1.3",
+    "langchain>=0.3",
+    "langchain-ollama>=0.2",
+    "langchain-core>=0.3",
 
-# PDF extraction
-PyMuPDF>=1.24
-pdf2image>=1.17
-paddleocr>=2.7
-paddlepaddle>=2.6
+    # PDF extraction
+    "pymupdf>=1.27",
+    "pdf2image>=1.17",
+    "paddleocr>=2.7",
+    "paddlepaddle>=2.6",
 
-# DB
-sqlalchemy[asyncio]>=2.0
-asyncpg>=0.29
-pgvector>=0.3
+    # OCR output formatting
+    "markdownify>=1.2",
 
-# HTTP
-httpx>=0.27
+    # DB
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg>=0.29",
+    "pgvector>=0.3",
 
-# Utilities
-pydantic>=2.0
-numpy>=1.26
-Pillow>=10.0
-python-dotenv
+    # HTTP
+    "httpx>=0.27",
+
+    # Utilities
+    "pydantic>=2.0",
+    "numpy>=1.26",
+    "pillow>=10.0",
+    "python-dotenv",
+    "uvicorn[standard]",
+]
 ```
 
 ---
@@ -520,17 +541,23 @@ python-dotenv
 ## Implementation Phases
 
 ### Phase 1 — Infrastructure & Extraction
-- [ ] `docker-compose.yml` — pipelines + postgres only (no open-webui, ollama, paperless)
-- [ ] `.env.example` — with LAN IP placeholders for existing services
-- [ ] Postgres schema + migrations (`001_initial.sql`)
-- [ ] `paperless/client.py` — search, download, get content field
-- [ ] `extraction/router.py` — scanned vs digital detection
-- [ ] `extraction/digital.py` — PyMuPDF text + image extract
-- [ ] `extraction/scanned.py` — pdf2image + PaddleOCR
-- [ ] `extraction/vision.py` — LLaVA image descriptions via existing Ollama
-- [ ] `extraction/sectioner.py` — TOC / boundary / fixed-group sectioning
-- [ ] `store/document_store.py` — upsert + fetch methods
-- [ ] `scripts/check_health.py` — verify reachability of Ollama, Paperless, Postgres
+- [x] `docker-compose.yml` — pipelines + postgres only (no open-webui, ollama, paperless)
+- [x] `.env.example` — with LAN IP placeholders for existing services
+- [x] `pyproject.toml` + `uv.lock` — uv-managed dependencies
+- [x] `pipelines/Dockerfile` — uses `uv sync` for dependency install
+- [x] Postgres schema + migrations (`001_initial.sql`)
+- [x] `store/db.py` — SQLAlchemy async engine + migration runner
+- [x] `store/models.py` — ORM models (Document, Section, Page)
+- [x] `store/document_store.py` — upsert + fetch methods
+- [x] `paperless/client.py` — adapted from LocalRAG shared client (search, download, metadata)
+- [x] `paperless/models.py` — Pydantic models for paperless-ngx API responses
+- [x] `extraction/router.py` — image-coverage classification (from LocalRAG PDFUtilities)
+- [x] `extraction/digital.py` — PyMuPDF text + image extract
+- [x] `extraction/ocr.py` — PaddleOCR PPStructureV3 service (GPU auto-detect, singleton)
+- [x] `extraction/scanned.py` — pdf2image + PaddleOCR pipeline (markdown output)
+- [x] `extraction/vision.py` — LLaVA image descriptions via existing Ollama
+- [x] `extraction/sectioner.py` — TOC / boundary / fixed-group sectioning
+- [x] `scripts/check_health.py` — verify reachability of Ollama, Paperless, Postgres + model checks
 
 ### Phase 2 — LangGraph Agent
 - [ ] `agent/state.py` — `RetrievalState` TypedDict
@@ -565,20 +592,29 @@ python-dotenv
 | Tier reasoning over flat vector search | Avoids irrelevant chunk retrieval in long docs; reasoning trace aids debugging |
 | `json_schema` structured output | Grammar-constrained sampling in Ollama — more reliable than prompt-only JSON at 20B |
 | PaddleOCR over Tesseract | Better accuracy on noisy/rotated scans; superior table and layout detection |
+| PPStructureV3 over basic PaddleOCR | Structured extraction (tables, layout parsing, markdown output) vs plain text lines |
 | Open WebUI Pipelines over custom UI | Zero frontend work; Pipelines is already the right integration point |
 | Lazy ingestion over full pre-index | No upfront crawl needed; index grows organically with usage |
 | Paperless as Tier 0 search | Leverages existing OCR + full-text index; no need to replicate search |
+| `uv` over pip/requirements.txt | Faster dependency resolution, lockfile for reproducibility, single `pyproject.toml` |
+| Image-coverage classification over char-count | More robust scanned/digital detection — handles OCR'd PDFs with text layers correctly |
+| Reuse LocalRAG paperless client | Battle-tested client with pagination, error handling, typed models — avoids duplication |
 
 ---
 
 ## Notes for Claude Code
 
+- **Package management**: use `uv` — run `uv add <pkg>` to add dependencies, `uv sync` to install
 - All async — use `async/await` throughout, `AsyncSession` for DB, `httpx.AsyncClient` for HTTP
 - Use `pydantic v2` model syntax throughout (`model_config`, `model_fields`, no `class Config`)
 - LangGraph state updates must return partial dicts — never mutate state in place
 - `with_structured_output(method="json_schema")` requires Ollama >= 0.3 and a model that supports it
+- **PaddleOCR** uses `PPStructureV3` via singleton in `extraction/ocr.py` — call `init_ocr()` once
+  at startup, then `get_ocr()` elsewhere. GPU/CPU auto-detected via `paddle.device`
 - PaddleOCR install is heavy — keep in a separate Docker layer to avoid slow rebuilds
 - `pdf2image` requires `poppler-utils` system package in the Dockerfile
+- **Paperless client** is adapted from LocalRAG (`shared/clients/paperless_client.py`) — typed
+  models live in `paperless/models.py`, client in `paperless/client.py`
 - **Open WebUI, Ollama, and Paperless-ngx are NOT in docker-compose** — they are pre-existing services accessed via LAN IP from env vars (`OLLAMA_URL`, `PAPERLESS_URL`)
 - **Pipelines container calls Ollama at the TrueNAS host IP**, not `localhost` — containers cannot use `localhost` to reach host services
 - Postgres is internal to compose — `pipelines` reaches it via service name `postgres:5432`
