@@ -1,0 +1,38 @@
+# docker-compose.yml
+# Deploys ONLY the new services: pipelines + postgres
+# Open WebUI, Ollama, and Paperless-ngx are already running on TrueNAS
+
+services:
+  pipelines:
+    build: ./pipelines
+    ports:
+      - "9099:9099"
+    env_file: .env
+    environment:
+      - PIPELINES_API_KEY=<your-api-key>
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    volumes:
+      - ./pipelines:/app
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: ragdb
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d ragdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
