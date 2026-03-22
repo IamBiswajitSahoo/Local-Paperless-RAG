@@ -7,7 +7,7 @@ Uses a map-reduce strategy when content exceeds the LLM's effective context budg
 import logging
 import os
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from agent.llm import get_effective_context, get_llm
 from agent.prompts.tier3 import TIER3_MAP_PROMPT, TIER3_SYSTEM, TIER3_USER
@@ -139,10 +139,20 @@ async def tier3_extraction(state: RetrievalState) -> dict:
         page_content=page_content,
     )
 
-    response = await llm.ainvoke([
-        SystemMessage(content=TIER3_SYSTEM),
-        HumanMessage(content=user_msg),
-    ])
+    # Build messages with optional conversation history for follow-up context
+    llm_messages = [SystemMessage(content=TIER3_SYSTEM)]
+    chat_history = state.get("chat_history", [])
+    if chat_history:
+        for entry in chat_history[-6:]:  # Last 3 exchanges
+            role = entry.get("role", "user")
+            content = entry.get("content", "")
+            if role == "user":
+                llm_messages.append(HumanMessage(content=content))
+            elif role == "assistant":
+                llm_messages.append(AIMessage(content=content))
+    llm_messages.append(HumanMessage(content=user_msg))
+
+    response = await llm.ainvoke(llm_messages)
 
     answer = response.content
 

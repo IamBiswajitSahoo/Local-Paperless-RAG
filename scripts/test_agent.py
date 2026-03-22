@@ -151,7 +151,7 @@ async def main(query: str) -> None:
     print("=" * 60)
 
     final_answer = None
-    graph_input = {"query": query}
+    graph_input = {"query": query, "chat_history": []}
 
     while True:
         interrupted = False

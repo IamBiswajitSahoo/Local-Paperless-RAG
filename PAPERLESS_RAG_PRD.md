@@ -571,17 +571,25 @@ dependencies = [
 - [x] `agent/graph.py` — full LangGraph graph: search → tools (ReAct) → extract_hits → tier1 → tier2 → tier3 → END
 
 ### Phase 3 — Open WebUI Integration
-- [ ] `pipelines/paperless_rag_pipeline.py` — Pipeline class
-- [ ] Streaming reasoning trace to Open WebUI
-- [ ] `main.py` — Uvicorn entrypoint
-- [ ] `Dockerfile` for pipelines service
+- [x] `agent/prompts/classify.py` — query classification prompt (document_query/follow_up/general_chat)
+- [x] `agent/nodes/classify_query.py` — LLM-based query classification node
+- [x] `agent/nodes/general_chat.py` — direct LLM response for non-RAG queries
+- [x] `agent/state.py` — add chat_history and query_type fields to RetrievalState
+- [x] `agent/graph.py` — add classify entry point, follow-up shortcut, general chat path
+- [x] `agent/nodes/tier3_extraction.py` — inject chat_history for follow-up context
+- [x] `pipelines/paperless_rag_pipeline.py` — Pipeline class with interrupt-as-conversation, SSE streaming, all reasoning tokens streamed
+- [x] `main.py` — FastAPI server with /v1/chat/completions, /v1/models, API key auth
+- [x] PostgresSaver checkpointer for conversation persistence across requests
+- [x] Streaming all LLM reasoning (search, routing, extraction) + tool calls to Open WebUI
+- [x] `pyproject.toml` — add fastapi, langgraph-checkpoint-postgres
+- [ ] `Dockerfile` for pipelines service (already exists, needs testing)
+- [ ] End-to-end testing with Open WebUI
 
 ### Phase 4 — Polish
 - [ ] `scripts/warm_index.py` — background pre-indexing
-- [ ] `scripts/check_health.py` — service connectivity check
+- [x] `scripts/check_health.py` — service connectivity check
 - [ ] Paperless webhook listener for real-time new doc ingestion
 - [ ] Retry logic for Ollama calls (cold start latency)
-- [ ] LangGraph persistence with Postgres checkpointer for conversation memory
 
 ---
 

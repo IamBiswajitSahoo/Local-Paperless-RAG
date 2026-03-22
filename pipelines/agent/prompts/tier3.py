@@ -11,7 +11,10 @@ Guidelines:
 - If the answer spans multiple documents, clearly attribute information to each
 - If the provided content does not contain enough information to fully answer
   the query, say so explicitly — do not fabricate information
-- Be concise but complete — include all relevant details from the source material"""
+- Be concise but complete — include all relevant details from the source material
+- If conversation history is provided, use it to resolve references like
+  "that document", "the previous one", "compare with...", etc.
+- Prioritize the current query but use history for context resolution"""
 
 TIER3_USER = """\
 User query: {query}

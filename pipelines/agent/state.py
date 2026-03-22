@@ -9,6 +9,8 @@ from langchain_core.messages import BaseMessage
 class RetrievalState(TypedDict):
     # Input
     query: str
+    chat_history: list[dict]  # [{role, content}, ...] from Open WebUI conversation
+    query_type: str  # "document_query" | "follow_up" | "general_chat"
 
     # Search phase (tool-calling ReAct loop)
     messages: Annotated[list[BaseMessage], operator.add]

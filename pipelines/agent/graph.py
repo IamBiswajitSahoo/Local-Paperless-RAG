@@ -8,6 +8,8 @@ from langgraph.graph import END, StateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.types import interrupt
 
+from agent.nodes.classify_query import classify_query
+from agent.nodes.general_chat import general_chat
 from agent.nodes.search_node import search_agent
 from agent.nodes.tier1_routing import tier1_routing
 from agent.nodes.tier2_navigation import tier2_navigation
@@ -238,31 +240,53 @@ async def _paperless_fallback(state: RetrievalState) -> dict:
     }
 
 
+def _route_after_classify(state: RetrievalState) -> str:
+    """Route based on query classification: general_chat, follow_up, or document_query."""
+    query_type = state.get("query_type", "document_query")
+    if query_type == "general_chat":
+        return "general_chat"
+    if query_type == "follow_up" and state.get("selected_doc_ids"):
+        return "follow_up_shortcut"
+    return "search_agent"
+
+
+async def _follow_up_shortcut(state: RetrievalState) -> dict:
+    """For follow-up queries, reuse existing document selections from checkpointed state."""
+    logger.info("Follow-up query — reusing %d selected docs", len(state.get("selected_doc_ids", [])))
+    return {}
+
+
 def build_graph() -> StateGraph:
     """Assemble the full LangGraph pipeline.
 
     Graph topology:
-        [entry] → search_agent ←─────────────┐
-                      │                       │
-                 _route_after_search      (ReAct loop)
-                      │                       │
-               ┌──────┴──────────┐            │
-               ▼                 ▼            │
-          "tools"     "parse_search_results"  │
-               │                 │
-          [ToolNode] ────────────┘
-                                 │
-                          select_document  ← (interrupt if multiple)
-                                 │
-                          tier1_routing
-                                 │
-                     ┌───────────┴───────────┐
-                     ▼                       ▼
-              tier2_navigation      paperless_fallback
-                     │                       │
-              tier3_extraction        tier1_routing (retry)
-                     │
-                    END
+        [entry] → classify_query
+                      │
+            ┌─────────┼──────────────┐
+            ▼         ▼              ▼
+      general_chat  search_agent   follow_up_shortcut
+            │         │              │
+           END    (ReAct loop)    tier2_navigation
+                      │              │
+                 _route_after_search  tier3_extraction
+                      │              │
+               ┌──────┴──────┐      END
+               ▼             ▼
+          "tools"  "parse_search_results"
+               │             │
+          [ToolNode]─────────┘
+                             │
+                      select_document  ← (interrupt if multiple)
+                             │
+                      tier1_routing
+                             │
+                 ┌───────────┴───────────┐
+                 ▼                       ▼
+          tier2_navigation      paperless_fallback
+                 │                       │
+          tier3_extraction        tier1_routing (retry)
+                 │
+                END
     """
     tools = [search_local_index, search_paperless, download_and_extract_document]
     tool_node = ToolNode(tools)
@@ -270,6 +294,9 @@ def build_graph() -> StateGraph:
     graph = StateGraph(RetrievalState)
 
     # Add nodes
+    graph.add_node("classify_query", classify_query)
+    graph.add_node("general_chat", general_chat)
+    graph.add_node("follow_up_shortcut", _follow_up_shortcut)
     graph.add_node("search_agent", search_agent)
     graph.add_node("tools", tool_node)
     graph.add_node("ask_user", _ask_user_handler)
@@ -280,10 +307,27 @@ def build_graph() -> StateGraph:
     graph.add_node("tier2_navigation", tier2_navigation)
     graph.add_node("tier3_extraction", tier3_extraction)
 
-    # Set entry point
-    graph.set_entry_point("search_agent")
+    # Entry point: classify the query first
+    graph.set_entry_point("classify_query")
 
-    # Search agent routing
+    # Classification routing
+    graph.add_conditional_edges(
+        "classify_query",
+        _route_after_classify,
+        {
+            "general_chat": "general_chat",
+            "follow_up_shortcut": "follow_up_shortcut",
+            "search_agent": "search_agent",
+        },
+    )
+
+    # General chat → END
+    graph.add_edge("general_chat", END)
+
+    # Follow-up shortcut → tier2 (reuses existing doc selections)
+    graph.add_edge("follow_up_shortcut", "tier2_navigation")
+
+    # Search agent routing (ReAct loop)
     graph.add_conditional_edges(
         "search_agent",
         _route_after_search,
