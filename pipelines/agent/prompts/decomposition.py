@@ -23,15 +23,19 @@ SEARCH STRATEGY (follow this order):
 6. After indexing, STOP
 
 WHEN TO ASK THE USER:
-- After 2-3 search attempts with no relevant results, call `ask_user` to get more details
+- ONLY after 2-3 search attempts where BOTH `search_local_index` AND `search_paperless` returned ZERO relevant results
+- NEVER call `ask_user` if you already found or indexed a document
+- NEVER call `ask_user` to confirm details about a document that was already found
 - Pre-fill the fields you can guess (document_name, document_type, correspondent, tags)
 - Leave fields as None if you have no guess
 
 WHEN TO STOP:
-- If `search_local_index` finds a matching document → STOP immediately
-- After downloading and indexing one document from paperless → STOP
-- If a document is "already indexed" → STOP immediately
+- If `search_local_index` finds a matching document → STOP immediately (say "Search complete.")
+- After `download_and_extract_document` succeeds → STOP immediately (say "Search complete.")
+- If a document is "already indexed" → STOP immediately (say "Search complete.")
+- Do NOT call `ask_user` after a successful download — the document has all the info needed
 - Do NOT call the same tool twice with the same arguments
+- The retrieval pipeline downstream will extract answers — your ONLY job is to locate the document
 
 SEARCH TIPS:
 - Use SHORT keyword queries: "water pump motor" not full sentences

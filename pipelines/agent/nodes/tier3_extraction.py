@@ -1,20 +1,16 @@
 """Tier 3 page-level extraction + answer node — reads full page content and generates answer."""
 
 import logging
-import os
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 
+from agent.llm import get_llm
 from agent.prompts.tier3 import TIER3_SYSTEM, TIER3_USER
 from agent.state import RetrievalState
 from store.db import async_session
 from store.document_store import DocumentStore
 
 logger = logging.getLogger(__name__)
-
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
-LLM_MODEL = os.getenv("LLM_MODEL", "gpt-oss:20b")
 
 
 async def tier3_extraction(state: RetrievalState) -> dict:
@@ -51,7 +47,7 @@ async def tier3_extraction(state: RetrievalState) -> dict:
     page_content = "\n\n".join(content_blocks)
 
     # Generate final answer
-    llm = ChatOllama(base_url=OLLAMA_URL, model=LLM_MODEL, temperature=0)
+    llm = get_llm()
 
     user_msg = TIER3_USER.format(
         query=state["query"],

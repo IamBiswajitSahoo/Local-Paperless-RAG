@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import func, select, text
+from sqlalchemy import case, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,6 +63,39 @@ class DocumentStore:
         result = await self.session.execute(select(Document))
         return list(result.scalars().all())
 
+    async def search_documents(self, keywords: list[str], limit: int = 10) -> list[tuple[Document, int]]:
+        """Search documents by keywords using SQL ILIKE on title and summary.
+
+        Returns list of (Document, score) tuples sorted by relevance score descending.
+        Title matches are weighted 3x. Requires at least one title match.
+        """
+        if not keywords:
+            return []
+
+        # Build scoring expression: 3 points per title keyword, 1 per summary keyword
+        title_scores = []
+        summary_scores = []
+        title_match_count = []
+        for kw in keywords:
+            pattern = f"%{kw}%"
+            title_scores.append(case((Document.title.ilike(pattern), 3), else_=0))
+            summary_scores.append(case((Document.summary.ilike(pattern), 1), else_=0))
+            title_match_count.append(case((Document.title.ilike(pattern), 1), else_=0))
+
+        total_score = sum(title_scores) + sum(summary_scores)
+        title_hits = sum(title_match_count)
+
+        stmt = (
+            select(Document, total_score.label("score"))
+            .where(title_hits >= 1)
+            .where(total_score >= 2)
+            .order_by(total_score.desc())
+            .limit(limit)
+        )
+
+        result = await self.session.execute(stmt)
+        return [(row[0], row[1]) for row in result.all()]
+
     async def document_exists(self, doc_id: str) -> bool:
         result = await self.session.execute(
             select(func.count()).select_from(Document).where(Document.doc_id == doc_id)
@@ -114,6 +147,7 @@ class DocumentStore:
         image_descriptions: list[str] | None = None,
         source: str | None = None,
         content_embedding: list[float] | None = None,
+        commit: bool = True,
     ) -> None:
         stmt = pg_insert(Page.__table__).values(
             doc_id=doc_id,
@@ -135,7 +169,8 @@ class DocumentStore:
             },
         )
         await self.session.execute(stmt)
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
 
     async def get_page(self, doc_id: str, page_num: int) -> Page | None:
         result = await self.session.execute(

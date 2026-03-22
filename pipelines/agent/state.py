@@ -12,7 +12,7 @@ class RetrievalState(TypedDict):
 
     # Search phase (tool-calling ReAct loop)
     messages: Annotated[list[BaseMessage], operator.add]
-    paperless_hits: list[dict]
+    paperless_hits: Annotated[list[dict], operator.add]
 
     # Tier 1
     selected_doc_ids: list[str]

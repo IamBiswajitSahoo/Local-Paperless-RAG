@@ -31,7 +31,7 @@ def _handle_event(event: dict) -> str | None:
     name = event.get("name", "")
 
     if kind == "on_chain_start" and name in (
-        "search_agent", "extract_hits", "select_document",
+        "search_agent", "parse_search_results", "select_document",
         "tier1_routing", "tier2_navigation", "tier3_extraction",
         "paperless_fallback",
     ):

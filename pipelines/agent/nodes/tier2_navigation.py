@@ -1,11 +1,10 @@
 """Tier 2 section-level navigation node — selects relevant sections via structured output."""
 
 import logging
-import os
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 
+from agent.llm import get_structured_llm
 from agent.prompts.tier2 import TIER2_SYSTEM, TIER2_USER
 from agent.schemas import Tier2Output
 from agent.state import RetrievalState
@@ -16,9 +15,6 @@ from store.document_store import DocumentStore
 
 logger = logging.getLogger(__name__)
 
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
-LLM_MODEL = os.getenv("LLM_MODEL", "gpt-oss:20b")
-
 
 async def tier2_navigation(state: RetrievalState) -> dict:
     """For each selected doc, load sections and let LLM choose the relevant ones."""
@@ -28,8 +24,7 @@ async def tier2_navigation(state: RetrievalState) -> dict:
     all_reasoning: list[str] = []
     trace_entries: list[dict] = []
 
-    llm = ChatOllama(base_url=OLLAMA_URL, model=LLM_MODEL, temperature=0)
-    structured_llm = llm.with_structured_output(Tier2Output, method="json_schema")
+    structured_llm = get_structured_llm(Tier2Output)
 
     async with async_session() as session:
         store = DocumentStore(session)
@@ -60,7 +55,7 @@ async def tier2_navigation(state: RetrievalState) -> dict:
                 page_texts = [p.text_content or "" for p in pages]
                 section_infos = await build_sections(page_texts)
                 sections = await store.upsert_sections(
-                    doc_id, [s.to_dict() for s in section_infos]
+                    doc_id, [s.model_dump() for s in section_infos]
                 )
 
             # Build section summary text for LLM
@@ -81,10 +76,18 @@ async def tier2_navigation(state: RetrievalState) -> dict:
                 section_summaries=section_summaries,
             )
 
-            result: Tier2Output = await structured_llm.ainvoke([
-                SystemMessage(content=TIER2_SYSTEM),
-                HumanMessage(content=user_msg),
-            ])
+            try:
+                result: Tier2Output = await structured_llm.ainvoke([
+                    SystemMessage(content=TIER2_SYSTEM),
+                    HumanMessage(content=user_msg),
+                ])
+            except Exception:
+                logger.error("Tier2 structured LLM call failed for doc %s, skipping", doc_id)
+                trace_entries.append({
+                    "tier": 2, "doc_id": doc_id, "doc_title": doc.title,
+                    "error": "structured_output_failed",
+                })
+                continue
 
             # Sort by priority, collect IDs
             sorted_sections = sorted(result.selected_sections, key=lambda s: s.priority)

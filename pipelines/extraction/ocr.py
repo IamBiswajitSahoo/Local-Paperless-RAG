@@ -93,7 +93,7 @@ class PaddleOCRService:
         output: Literal["markdown", "texts"] = "markdown",
     ) -> str | list[str]:
         """Async wrapper — runs OCR in a thread executor."""
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self.extract_sync, image_path, output)
 
 

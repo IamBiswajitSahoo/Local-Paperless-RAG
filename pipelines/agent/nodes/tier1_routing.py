@@ -6,11 +6,10 @@ selected documents get extracted downstream (lazy ingestion in tier2).
 """
 
 import logging
-import os
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 
+from agent.llm import get_structured_llm
 from agent.prompts.tier1 import TIER1_SYSTEM, TIER1_USER
 from agent.schemas import Tier1Output
 from agent.state import RetrievalState
@@ -18,9 +17,6 @@ from store.db import async_session
 from store.document_store import DocumentStore
 
 logger = logging.getLogger(__name__)
-
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
-LLM_MODEL = os.getenv("LLM_MODEL", "gpt-oss:20b")
 
 
 async def tier1_routing(state: RetrievalState) -> dict:
@@ -69,18 +65,25 @@ async def tier1_routing(state: RetrievalState) -> dict:
     document_summaries = "\n".join(doc_lines) if doc_lines else "(no documents found)"
 
     # Structured LLM call
-    llm = ChatOllama(base_url=OLLAMA_URL, model=LLM_MODEL, temperature=0)
-    structured_llm = llm.with_structured_output(Tier1Output, method="json_schema")
+    structured_llm = get_structured_llm(Tier1Output)
 
     user_msg = TIER1_USER.format(
         query=state["query"],
         document_summaries=document_summaries,
     )
 
-    result: Tier1Output = await structured_llm.ainvoke([
-        SystemMessage(content=TIER1_SYSTEM),
-        HumanMessage(content=user_msg),
-    ])
+    try:
+        result: Tier1Output = await structured_llm.ainvoke([
+            SystemMessage(content=TIER1_SYSTEM),
+            HumanMessage(content=user_msg),
+        ])
+    except Exception:
+        logger.error("Tier1 structured LLM call failed, returning empty selection")
+        return {
+            "selected_doc_ids": [],
+            "tier1_reasoning": "LLM call failed — no documents selected.",
+            "reasoning_trace": [{"tier": 1, "error": "structured_output_failed"}],
+        }
 
     selected_ids = [d.doc_id for d in result.selected_docs]
 

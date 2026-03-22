@@ -20,8 +20,8 @@ logger = logging.getLogger(__name__)
 _FALLBACK_KEY = "_did_paperless_fallback"
 
 
-def _extract_paperless_hits(state: RetrievalState) -> dict:
-    """Post-search node: extract hit data from tool call results in messages."""
+def _parse_search_results(state: RetrievalState) -> dict:
+    """Post-search node: parse document hits from tool call result messages."""
     hits = []
     seen_ids = set()
 
@@ -39,30 +39,48 @@ def _extract_paperless_hits(state: RetrievalState) -> dict:
                             seen_ids.add(doc_id)
                             hits.append(item)
         except (json.JSONDecodeError, TypeError):
-            pass
+            logger.debug("Failed to parse search result from message: %s", msg.name)
 
     return {"paperless_hits": hits}
 
 
-def _should_continue_search(state: RetrievalState) -> str:
-    """Route after search_agent: tool calls → tools/ask_user, otherwise → extract_hits."""
+def _has_successful_index(messages: list) -> bool:
+    """Check if any tool message indicates a document was successfully indexed."""
+    from langchain_core.messages import ToolMessage
+    for msg in messages:
+        if (isinstance(msg, ToolMessage)
+                and msg.name == "download_and_extract_document"
+                and "indexed" in (msg.content or "")):
+            return True
+    return False
+
+
+def _route_after_search(state: RetrievalState) -> str:
+    """Route after search_agent: tool calls → tools/ask_user, otherwise → parse_search_results."""
     messages = state.get("messages", [])
     if not messages:
-        return "extract_hits"
+        return "parse_search_results"
 
     last_message = messages[-1]
 
     if isinstance(last_message, AIMessage) and last_message.tool_calls:
-        # Check if any tool call is ask_user — route to clarification node
+        # If a document was already indexed, don't allow ask_user — force completion
+        if _has_successful_index(messages):
+            # Check if LLM is trying to call ask_user after a successful index — block it
+            tool_names = {tc["name"] for tc in last_message.tool_calls}
+            if tool_names == {"ask_user"}:
+                logger.info("Blocking ask_user after successful index — forcing search completion")
+                return "parse_search_results"
+
         for tc in last_message.tool_calls:
             if tc["name"] == "ask_user":
-                return "ask_user_node"
+                return "ask_user"
         return "tools"
 
-    return "extract_hits"
+    return "parse_search_results"
 
 
-async def _ask_user_node(state: RetrievalState) -> dict:
+async def _ask_user_handler(state: RetrievalState) -> dict:
     """Handle ask_user tool calls by interrupting for user input."""
     from langchain_core.messages import ToolMessage
 
@@ -94,7 +112,6 @@ async def _ask_user_node(state: RetrievalState) -> dict:
     })
 
     # user_response is a dict with confirmed/corrected fields
-    # Build a ToolMessage response + a HumanMessage with the refined search info
     response_text = []
     if isinstance(user_response, dict):
         for key, val in user_response.items():
@@ -158,13 +175,20 @@ async def _select_document(state: RetrievalState) -> dict:
     })
 
     # user_choice is the option number (1-based) returned when the graph resumes
-    selected_idx = int(user_choice) - 1
+    try:
+        selected_idx = int(user_choice) - 1
+    except (ValueError, TypeError):
+        logger.warning("Invalid user choice %r, defaulting to first option", user_choice)
+        selected_idx = 0
+
     if 0 <= selected_idx < len(unindexed):
         selected_hit = unindexed[selected_idx]
         doc_id = selected_hit.get("id")
         if doc_id:
+            doc_id_str = str(doc_id)
             logger.info("User selected document %s, indexing...", doc_id)
             await download_and_extract_document.ainvoke({"doc_id": doc_id})
+            return {"selected_doc_ids": [doc_id_str]}
 
     return {}
 
@@ -194,7 +218,7 @@ async def _paperless_fallback(state: RetrievalState) -> dict:
             if isinstance(parsed, list):
                 hits = parsed
         except (json.JSONDecodeError, TypeError):
-            pass
+            logger.debug("Failed to parse paperless fallback result")
     elif isinstance(result, list):
         hits = result
 
@@ -220,11 +244,11 @@ def build_graph() -> StateGraph:
     Graph topology:
         [entry] → search_agent ←─────────────┐
                       │                       │
-                 _should_continue_search  (ReAct loop)
+                 _route_after_search      (ReAct loop)
                       │                       │
                ┌──────┴──────────┐            │
                ▼                 ▼            │
-          "tools"          "extract_hits"      │
+          "tools"     "parse_search_results"  │
                │                 │
           [ToolNode] ────────────┘
                                  │
@@ -248,8 +272,8 @@ def build_graph() -> StateGraph:
     # Add nodes
     graph.add_node("search_agent", search_agent)
     graph.add_node("tools", tool_node)
-    graph.add_node("ask_user_node", _ask_user_node)
-    graph.add_node("extract_hits", _extract_paperless_hits)
+    graph.add_node("ask_user", _ask_user_handler)
+    graph.add_node("parse_search_results", _parse_search_results)
     graph.add_node("select_document", _select_document)
     graph.add_node("tier1_routing", tier1_routing)
     graph.add_node("paperless_fallback", _paperless_fallback)
@@ -262,11 +286,11 @@ def build_graph() -> StateGraph:
     # Search agent routing
     graph.add_conditional_edges(
         "search_agent",
-        _should_continue_search,
+        _route_after_search,
         {
             "tools": "tools",
-            "ask_user_node": "ask_user_node",
-            "extract_hits": "extract_hits",
+            "ask_user": "ask_user",
+            "parse_search_results": "parse_search_results",
         },
     )
 
@@ -274,10 +298,10 @@ def build_graph() -> StateGraph:
     graph.add_edge("tools", "search_agent")
 
     # After user clarification, loop back to search agent with new info
-    graph.add_edge("ask_user_node", "search_agent")
+    graph.add_edge("ask_user", "search_agent")
 
-    # After extracting hits, ask user to select if needed
-    graph.add_edge("extract_hits", "select_document")
+    # After parsing search results, ask user to select if needed
+    graph.add_edge("parse_search_results", "select_document")
 
     # After selection, proceed to tier1
     graph.add_edge("select_document", "tier1_routing")

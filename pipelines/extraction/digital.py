@@ -6,16 +6,9 @@ import logging
 import fitz  # PyMuPDF
 from PIL import Image
 
+from .models import ExtractedPage
+
 logger = logging.getLogger(__name__)
-
-
-class PageContent:
-    """Extracted content from a single PDF page."""
-
-    def __init__(self, page_num: int, text: str, images: list[bytes] | None = None):
-        self.page_num = page_num
-        self.text = text
-        self.images = images or []
 
 
 def extract_page_text(page: fitz.Page) -> str:
@@ -49,15 +42,15 @@ def extract_page_images(page: fitz.Page, doc: fitz.Document, min_size: int = 100
     return images
 
 
-def extract_digital_pdf(pdf_bytes: bytes) -> list[PageContent]:
+def extract_digital_pdf(pdf_bytes: bytes) -> list[ExtractedPage]:
     """Extract all pages from a digital PDF."""
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    pages: list[PageContent] = []
+    pages: list[ExtractedPage] = []
 
     for page in doc:
         text = extract_page_text(page)
         images = extract_page_images(page, doc)
-        pages.append(PageContent(page_num=page.number, text=text, images=images))
+        pages.append(ExtractedPage(page_num=page.number, text=text, images=images, source="digital"))
 
     doc.close()
     return pages

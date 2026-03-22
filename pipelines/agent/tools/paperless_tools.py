@@ -2,20 +2,53 @@
 
 import logging
 import os
+import time
 from datetime import datetime
 
 from langchain_core.tools import tool
 
 from paperless.client import PaperlessClient
+from extraction.models import ExtractedPage
 from extraction.router import DocType, classify_from_paperless_content, classify_pdf
 from extraction.digital import extract_digital_pdf
 from extraction.scanned import extract_scanned_pdf
 from extraction.vision import describe_images
+from extraction.embedding import embed_text
 from extraction.sectioner import build_sections
 from store.db import async_session
 from store.document_store import DocumentStore
 
 logger = logging.getLogger(__name__)
+
+# ── Metadata cache for name resolution (TTL-based) ────────────
+_METADATA_CACHE_TTL = 300  # 5 minutes
+_metadata_cache: dict[str, tuple[float, dict]] = {}
+
+
+async def _get_metadata_maps(client: PaperlessClient) -> tuple[dict, dict, dict]:
+    """Get tag/correspondent/type name maps, cached with TTL."""
+    now = time.monotonic()
+    cached = _metadata_cache.get("maps")
+    if cached and (now - cached[0]) < _METADATA_CACHE_TTL:
+        maps = cached[1]
+        return maps["tags"], maps["correspondents"], maps["doc_types"]
+
+    all_tags = await client.get_tags()
+    tag_map = {t.id: t.name for t in all_tags}
+
+    all_correspondents = await client.get_correspondents()
+    corr_map = {c.id: c.name for c in all_correspondents}
+
+    all_doc_types = await client.get_document_types()
+    dtype_map = {dt.id: dt.name for dt in all_doc_types}
+
+    _metadata_cache["maps"] = (now, {
+        "tags": tag_map,
+        "correspondents": corr_map,
+        "doc_types": dtype_map,
+    })
+
+    return tag_map, corr_map, dtype_map
 
 
 def _get_paperless_client() -> PaperlessClient:
@@ -71,42 +104,26 @@ async def search_local_index(query: str) -> list[dict]:
         List of indexed documents with id, title, type, tags, summary, and page_count.
         Empty list if no strong matches found — you should then try search_paperless.
     """
-    query_lower = query.lower()
-    keywords = query_lower.split()
+    keywords = query.lower().split()
 
     async with async_session() as session:
         store = DocumentStore(session)
-        all_docs = await store.get_all_documents()
+        matches = await store.search_documents(keywords, limit=10)
 
-    results = []
-    for doc in all_docs:
-        title_lower = (doc.title or "").lower()
-        summary_lower = (doc.summary or "").lower()
-        tags_lower = " ".join(doc.tags).lower() if doc.tags else ""
-
-        # Title matches are the primary signal
-        title_matches = sum(1 for kw in keywords if kw in title_lower)
-        title_score = title_matches * 3
-        summary_score = sum(1 for kw in keywords if kw in summary_lower)
-        tag_score = sum(1 for kw in keywords if kw in tags_lower)
-        total_score = title_score + summary_score + tag_score
-
-        # Require at least one title keyword match to avoid tag-only false positives
-        if title_matches >= 1 and total_score >= 2:
-            results.append({
-                "id": doc.doc_id,
-                "title": doc.title,
-                "type": doc.doc_type,
-                "tags": doc.tags,
-                "correspondent": doc.correspondent,
-                "page_count": doc.page_count,
-                "summary": doc.summary[:200],
-                "relevance_score": total_score,
-                "already_indexed": True,
-            })
-
-    results.sort(key=lambda x: x["relevance_score"], reverse=True)
-    return results[:10]
+    return [
+        {
+            "id": doc.doc_id,
+            "title": doc.title,
+            "type": doc.doc_type,
+            "tags": doc.tags,
+            "correspondent": doc.correspondent,
+            "page_count": doc.page_count,
+            "summary": (doc.summary or "")[:200],
+            "relevance_score": score,
+            "already_indexed": True,
+        }
+        for doc, score in matches
+    ]
 
 
 @tool
@@ -122,15 +139,7 @@ async def search_paperless(query: str) -> list[dict]:
     """
     client = _get_paperless_client()
     try:
-        # Build lookup caches for name resolution
-        all_tags = await client.get_tags()
-        tag_map = {t.id: t.name for t in all_tags}
-
-        all_correspondents = await client.get_correspondents()
-        corr_map = {c.id: c.name for c in all_correspondents}
-
-        all_doc_types = await client.get_document_types()
-        dtype_map = {dt.id: dt.name for dt in all_doc_types}
+        tag_map, corr_map, dtype_map = await _get_metadata_maps(client)
 
         result = await client.search_documents(query, page_size=10)
         hits = []
@@ -198,42 +207,36 @@ async def download_and_extract_document(doc_id: int) -> str:
             if fast_type == DocType.PAPERLESS_CACHE:
                 pages_data = _split_paperless_content(content, paperless_doc.page_count or 1)
                 page_texts = [p["text"] for p in pages_data]
+                is_scanned = False
             else:
                 # Download PDF and extract
                 pdf_bytes = await client.download_document(doc_id, original=True)
                 overall_type, page_types = classify_pdf(pdf_bytes)
+                is_scanned = overall_type in (DocType.SCANNED, DocType.MIXED)
 
                 if overall_type == DocType.DIGITAL:
                     extracted = extract_digital_pdf(pdf_bytes)
-                    page_texts = []
-                    pages_data = []
-                    for p in extracted:
-                        img_descs = await describe_images(p.images) if p.images else []
-                        page_texts.append(p.text)
-                        pages_data.append({
-                            "page_num": p.page_num,
-                            "text": p.text,
-                            "image_descriptions": img_descs,
-                            "source": "digital",
-                        })
                 elif overall_type == DocType.SCANNED:
                     extracted = await extract_scanned_pdf(pdf_bytes)
-                    page_texts = []
-                    pages_data = []
-                    for p in extracted:
-                        img_descs = []
-                        if p.is_diagram:
-                            descs = await describe_images([p.image_bytes])
-                            img_descs = descs
-                        page_texts.append(p.text)
-                        pages_data.append({
-                            "page_num": p.page_num,
-                            "text": p.text,
-                            "image_descriptions": img_descs,
-                            "source": "ocr",
-                        })
                 else:  # MIXED
-                    page_texts, pages_data = await _extract_mixed_pdf(pdf_bytes, page_types)
+                    extracted = await _extract_mixed_pdf(pdf_bytes, page_types)
+
+                # Build page data from unified ExtractedPage objects
+                page_texts = []
+                pages_data = []
+                for p in extracted:
+                    img_descs = []
+                    if p.is_diagram and p.images:
+                        img_descs = await describe_images(p.images)
+                    elif p.images and not p.is_diagram:
+                        img_descs = await describe_images(p.images)
+                    page_texts.append(p.text)
+                    pages_data.append({
+                        "page_num": p.page_num,
+                        "text": p.text,
+                        "image_descriptions": img_descs,
+                        "source": p.source,
+                    })
 
             # Build sections
             sections = await build_sections(page_texts)
@@ -250,15 +253,19 @@ async def download_and_extract_document(doc_id: int) -> str:
                 tags=tag_names,
                 correspondent=correspondent_name,
                 page_count=paperless_doc.page_count,
-                is_scanned=(fast_type != DocType.PAPERLESS_CACHE),
+                is_scanned=is_scanned,
                 paperless_updated_at=_parse_datetime(paperless_doc.modified),
             )
 
+            # Generate section embeddings
+            section_dicts = []
+            for s in sections:
+                sd = s.model_dump()
+                sd["summary_embedding"] = await embed_text(s.summary) if s.summary else None
+                section_dicts.append(sd)
+
             # Store sections
-            section_records = await store.upsert_sections(
-                doc_id_str,
-                [s.to_dict() for s in sections],
-            )
+            section_records = await store.upsert_sections(doc_id_str, section_dicts)
 
             # Build page→section mapping
             section_map = {}
@@ -266,17 +273,22 @@ async def download_and_extract_document(doc_id: int) -> str:
                 for pn in range(sec.page_start, sec.page_end + 1):
                     section_map[pn] = sec.id
 
-            # Store pages
+            # Store pages with content embeddings (batched commit)
             for pd in pages_data:
                 pn = pd.get("page_num", 0)
+                page_text = pd.get("text", "")
+                content_embedding = await embed_text(page_text) if page_text else None
                 await store.upsert_page(
                     doc_id=doc_id_str,
                     page_num=pn,
                     section_id=section_map.get(pn),
-                    text_content=pd.get("text"),
+                    text_content=page_text,
                     image_descriptions=pd.get("image_descriptions"),
                     source=pd.get("source", "digital"),
+                    content_embedding=content_embedding,
+                    commit=False,
                 )
+            await store.session.commit()
 
             return f"Document {doc_id} ({paperless_doc.title}) indexed: {len(pages_data)} pages, {len(sections)} sections."
 
@@ -330,20 +342,18 @@ def _split_paperless_content(content: str, page_count: int) -> list[dict]:
 
 async def _extract_mixed_pdf(
     pdf_bytes: bytes, page_types: dict[int, "DocType"]
-) -> tuple[list[str], list[dict]]:
+) -> list[ExtractedPage]:
     """Extract a mixed PDF page-by-page based on per-page classification."""
     import fitz
     from extraction.digital import extract_page_text, extract_page_images
     from extraction.scanned import ocr_page, _image_to_bytes, _is_diagram_page
-    from extraction.vision import describe_images
     from pdf2image import convert_from_bytes
 
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     ocr_dpi = int(os.getenv("OCR_DPI", "200"))
     pil_images = convert_from_bytes(pdf_bytes, dpi=ocr_dpi)
 
-    page_texts = []
-    pages_data = []
+    pages: list[ExtractedPage] = []
 
     for page_num in range(len(doc)):
         page = doc[page_num]
@@ -352,27 +362,25 @@ async def _extract_mixed_pdf(
         if ptype == DocType.DIGITAL:
             text = extract_page_text(page)
             images = extract_page_images(page, doc)
-            img_descs = await describe_images(images) if images else []
             source = "digital"
+            is_diagram = False
         else:
             pil_img = pil_images[page_num]
             text = await ocr_page(pil_img)
             is_diagram = _is_diagram_page(pil_img)
-            img_descs = []
-            if is_diagram:
-                img_descs = await describe_images([_image_to_bytes(pil_img)])
+            images = [_image_to_bytes(pil_img)]
             source = "ocr"
 
-        page_texts.append(text)
-        pages_data.append({
-            "page_num": page_num,
-            "text": text,
-            "image_descriptions": img_descs,
-            "source": source,
-        })
+        pages.append(ExtractedPage(
+            page_num=page_num,
+            text=text,
+            images=images,
+            is_diagram=is_diagram,
+            source=source,
+        ))
 
     doc.close()
-    return page_texts, pages_data
+    return pages
 
 
 async def _generate_summary(title: str, page_texts: list[str]) -> str:

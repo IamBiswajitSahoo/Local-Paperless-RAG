@@ -9,27 +9,12 @@ import numpy as np
 from pdf2image import convert_from_bytes
 from PIL import Image
 
+from .models import ExtractedPage
 from .ocr import get_ocr
 
 logger = logging.getLogger(__name__)
 
 OCR_DPI = int(os.getenv("OCR_DPI", "200"))
-
-
-class ScannedPageContent:
-    """Extracted content from a single scanned PDF page."""
-
-    def __init__(
-        self,
-        page_num: int,
-        text: str,
-        image_bytes: bytes,
-        is_diagram: bool = False,
-    ):
-        self.page_num = page_num
-        self.text = text
-        self.image_bytes = image_bytes
-        self.is_diagram = is_diagram
 
 
 def _is_diagram_page(img: Image.Image, threshold: float = 60.0) -> bool:
@@ -61,10 +46,10 @@ async def ocr_page(img: Image.Image) -> str:
         os.unlink(tmp_path)
 
 
-async def extract_scanned_pdf(pdf_bytes: bytes) -> list[ScannedPageContent]:
+async def extract_scanned_pdf(pdf_bytes: bytes) -> list[ExtractedPage]:
     """Extract all pages from a scanned PDF via OCR."""
     pil_images = convert_from_bytes(pdf_bytes, dpi=OCR_DPI)
-    pages: list[ScannedPageContent] = []
+    pages: list[ExtractedPage] = []
 
     for page_num, img in enumerate(pil_images):
         is_diagram = _is_diagram_page(img)
@@ -72,11 +57,12 @@ async def extract_scanned_pdf(pdf_bytes: bytes) -> list[ScannedPageContent]:
         image_bytes = _image_to_bytes(img)
 
         pages.append(
-            ScannedPageContent(
+            ExtractedPage(
                 page_num=page_num,
                 text=text,
-                image_bytes=image_bytes,
+                images=[image_bytes],
                 is_diagram=is_diagram,
+                source="ocr",
             )
         )
 

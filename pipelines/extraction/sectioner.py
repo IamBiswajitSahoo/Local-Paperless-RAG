@@ -12,29 +12,13 @@ import re
 
 import httpx
 
+from .models import SectionInfo
+
 logger = logging.getLogger(__name__)
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 LLM_MODEL = os.getenv("LLM_MODEL", "gpt-oss:20b")
 SECTION_GROUP_SIZE = int(os.getenv("SECTION_GROUP_SIZE", "5"))
-
-
-class SectionInfo:
-    """A logical section of a document."""
-
-    def __init__(self, label: str, page_start: int, page_end: int, summary: str = ""):
-        self.label = label
-        self.page_start = page_start
-        self.page_end = page_end
-        self.summary = summary
-
-    def to_dict(self) -> dict:
-        return {
-            "label": self.label,
-            "page_start": self.page_start,
-            "page_end": self.page_end,
-            "summary": self.summary,
-        }
 
 
 # ── Strategy 1: TOC Detection ───────────────────────────────
@@ -189,6 +173,14 @@ async def _summarize_group(text: str, start: int, end: int) -> str:
         return f"Pages {start + 1}–{end + 1}"
 
 
+async def _fill_missing_summaries(sections: list[SectionInfo], page_texts: list[str]) -> None:
+    """Generate summaries for sections that don't have one (TOC and LLM boundary strategies)."""
+    for section in sections:
+        if not section.summary:
+            group_text = "\n".join(page_texts[section.page_start : section.page_end + 1])[:1000]
+            section.summary = await _summarize_group(group_text, section.page_start, section.page_end)
+
+
 # ── Main Sectioning Entrypoint ───────────────────────────────
 
 
@@ -210,12 +202,14 @@ async def build_sections(page_texts: list[str]) -> list[SectionInfo]:
     toc_sections = detect_toc(page_texts)
     if toc_sections:
         logger.info("Sectioning via TOC detection: %d sections", len(toc_sections))
+        await _fill_missing_summaries(toc_sections, page_texts)
         return toc_sections
 
     # Strategy 2: LLM boundary detection
     boundary_sections = await detect_boundaries_llm(page_texts)
     if boundary_sections:
         logger.info("Sectioning via LLM boundary detection: %d sections", len(boundary_sections))
+        await _fill_missing_summaries(boundary_sections, page_texts)
         return boundary_sections
 
     # Strategy 3: Fixed groups
