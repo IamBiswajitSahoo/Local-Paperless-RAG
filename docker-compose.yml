@@ -4,7 +4,9 @@
 
 services:
   pipelines:
-    build: ./pipelines
+    build:
+      context: .
+      dockerfile: pipelines/Dockerfile
     ports:
       - "9099:9099"
     env_file: .env
@@ -14,8 +16,6 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
-    volumes:
-      - ./pipelines:/app
 
   postgres:
     image: pgvector/pgvector:pg16

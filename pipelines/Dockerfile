@@ -12,11 +12,12 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 WORKDIR /app
 
-# Copy project files and install dependencies
+# Copy dependency files from repo root and install
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
-COPY . .
+# Copy application code
+COPY pipelines/ .
 
 EXPOSE 9099
 
