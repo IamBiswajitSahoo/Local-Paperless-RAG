@@ -25,8 +25,14 @@ class DocType(str, Enum):
 
 
 def classify_from_paperless_content(content: str, page_count: int | None) -> DocType | None:
-    """Fast path: if paperless already has good OCR content, skip re-extraction."""
+    """Fast path: if paperless already has good OCR content, skip re-extraction.
+
+    Large documents (>5 pages) always need real PDF extraction for accurate
+    page boundaries, images, and diagrams.
+    """
     if not content or not page_count or page_count == 0:
+        return None
+    if page_count > 5:
         return None
     avg_chars = len(content) / page_count
     if avg_chars > MIN_CHARS_PER_PAGE:

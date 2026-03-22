@@ -149,9 +149,9 @@ async def fixed_group_sections(page_texts: list[str]) -> list[SectionInfo]:
     return sections
 
 
-async def _summarize_group(text: str, start: int, end: int) -> str:
+async def _summarize_group(text: str, start: int, end: int, image_context: str = "") -> str:
     """Generate a 1-2 sentence summary for a page group."""
-    if not text.strip():
+    if not text.strip() and not image_context:
         return f"Pages {start + 1}–{end + 1} (no extractable text)"
 
     prompt = (
@@ -159,6 +159,8 @@ async def _summarize_group(text: str, start: int, end: int) -> str:
         "Focus on the main topics covered.\n\n"
         f"Pages {start + 1}–{end + 1}:\n{text}"
     )
+    if image_context:
+        prompt += f"\n\nImages/diagrams found in these pages:\n{image_context}"
 
     try:
         async with httpx.AsyncClient(timeout=60.0) as client:
@@ -173,19 +175,47 @@ async def _summarize_group(text: str, start: int, end: int) -> str:
         return f"Pages {start + 1}–{end + 1}"
 
 
-async def _fill_missing_summaries(sections: list[SectionInfo], page_texts: list[str]) -> None:
-    """Generate summaries for sections that don't have one (TOC and LLM boundary strategies)."""
+async def _fill_missing_summaries(
+    sections: list[SectionInfo],
+    page_texts: list[str],
+    pages_data: list[dict] | None = None,
+) -> None:
+    """Generate summaries for sections, including image descriptions when available."""
     for section in sections:
         if not section.summary:
             group_text = "\n".join(page_texts[section.page_start : section.page_end + 1])[:1000]
-            section.summary = await _summarize_group(group_text, section.page_start, section.page_end)
+
+            # Collect image descriptions from pages in this section's range
+            image_context = ""
+            if pages_data:
+                img_parts = []
+                for pd in pages_data:
+                    pn = pd.get("page_num", -1)
+                    if section.page_start <= pn <= section.page_end:
+                        for desc in pd.get("image_descriptions", []):
+                            if desc:
+                                img_parts.append(f"Page {pn + 1}: {desc}")
+                if img_parts:
+                    image_context = "\n".join(img_parts[:10])  # Cap at 10 descriptions
+
+            section.summary = await _summarize_group(
+                group_text, section.page_start, section.page_end, image_context
+            )
 
 
 # ── Main Sectioning Entrypoint ───────────────────────────────
 
 
-async def build_sections(page_texts: list[str]) -> list[SectionInfo]:
-    """Build sections using the priority strategy: TOC → LLM boundaries → fixed groups."""
+async def build_sections(
+    page_texts: list[str],
+    pages_data: list[dict] | None = None,
+) -> list[SectionInfo]:
+    """Build sections using the priority strategy: TOC → LLM boundaries → fixed groups.
+
+    Args:
+        page_texts: Extracted text per page (0-indexed).
+        pages_data: Optional page data dicts with image_descriptions for enriched summaries.
+    """
     total_pages = len(page_texts)
 
     # Short-circuit: single-page or very small documents don't need sectioning
@@ -202,14 +232,14 @@ async def build_sections(page_texts: list[str]) -> list[SectionInfo]:
     toc_sections = detect_toc(page_texts)
     if toc_sections:
         logger.info("Sectioning via TOC detection: %d sections", len(toc_sections))
-        await _fill_missing_summaries(toc_sections, page_texts)
+        await _fill_missing_summaries(toc_sections, page_texts, pages_data)
         return toc_sections
 
     # Strategy 2: LLM boundary detection
     boundary_sections = await detect_boundaries_llm(page_texts)
     if boundary_sections:
         logger.info("Sectioning via LLM boundary detection: %d sections", len(boundary_sections))
-        await _fill_missing_summaries(boundary_sections, page_texts)
+        await _fill_missing_summaries(boundary_sections, page_texts, pages_data)
         return boundary_sections
 
     # Strategy 3: Fixed groups

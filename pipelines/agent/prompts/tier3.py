@@ -19,3 +19,14 @@ User query: {query}
 {page_content}
 
 Answer the query based on the page content above. Cite pages with (p.N)."""
+
+# ── Map-reduce prompts (used when content exceeds context budget) ──
+
+TIER3_MAP_PROMPT = """\
+Extract ONLY the information relevant to this query from the page below.
+If the page contains nothing relevant, respond with exactly: "No relevant information."
+Be concise — use bullet points. Preserve the page number for citation.
+
+Query: {query}
+
+{page_text}"""

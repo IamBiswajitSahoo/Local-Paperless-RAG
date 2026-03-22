@@ -239,7 +239,7 @@ async def download_and_extract_document(doc_id: int) -> str:
                     })
 
             # Build sections
-            sections = await build_sections(page_texts)
+            sections = await build_sections(page_texts, pages_data=pages_data)
 
             # Generate document summary
             summary = await _generate_summary(paperless_doc.title, page_texts)
