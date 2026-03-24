@@ -1,0 +1,46 @@
+# docker-compose.truenas.yml
+# For deployment on TrueNAS via Dockge — uses pre-built image from Docker Hub.
+# Open WebUI, Ollama, and Paperless-ngx are already running on TrueNAS.
+
+services:
+  pipelines:
+    image: iambiswajit/paperless-rag:latest
+    ports:
+      - "9099:9099"
+    environment:
+      - PIPELINES_API_KEY=<your-api-key>
+      - OLLAMA_URL=http://192.168.29.3:30068
+      - PAPERLESS_URL=http://192.168.29.3:30070
+      - PAPERLESS_TOKEN=<your-token>
+      - POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
+      - PIPELINES_URL=http://192.168.29.3:9099
+      - LLM_MODEL=gpt-oss:20b
+      - VISION_MODEL=llava:13b
+      - EMBED_MODEL=nomic-embed-text
+      - OCR_DPI=200
+      - VISION_LLM_ENABLED=true
+      - LLM_CONTEXT_FRACTION=0.4
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: ragdb
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d ragdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

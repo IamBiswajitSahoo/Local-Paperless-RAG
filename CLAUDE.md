@@ -2,13 +2,13 @@
 
 ## Project Overview
 
-Local RAG agent for **paperless-ngx** with 3-tier hierarchical retrieval (document → section → page). Orchestrated via **LangGraph**, stored in **Postgres + pgvector**, inference via **Ollama** on TrueNAS. Exposed to **Open WebUI** as a selectable model via OpenAI-compatible Pipelines API. See `PAPERLESS_RAG_PRD.md` for full architecture.
+Local RAG agent for **paperless-ngx** with document search, extraction, and Q&A. Orchestrated via **LangGraph** (simple ReAct loop), stored in **Postgres + pgvector**, inference via **Ollama** on TrueNAS. Exposed to **Open WebUI** as a selectable model via OpenAI-compatible Pipelines API.
 
 ## Current Status
 
 **Phase 1 (Infrastructure & Extraction):** Complete
-**Phase 2 (LangGraph Agent):** Complete
-**Phase 3 (Open WebUI Integration):** Complete — Pipeline class, FastAPI server, conversational RAG with query classification, follow-up support, streaming
+**Phase 2 (LangGraph Agent):** Complete — simplified ReAct architecture with 3 tools
+**Phase 3 (Open WebUI Integration):** Complete — Pipeline class, FastAPI server, conversational RAG, streaming
 **Phase 4 (Polish):** Not started
 
 ## Package Management
@@ -25,28 +25,18 @@ All application code lives under `pipelines/` (this becomes `/app` in Docker):
 ```
 pipelines/
 ├── agent/           # LangGraph agent
-│   ├── graph.py     # Graph assembly: classify → search/chat/follow-up → tier1 → tier2 → tier3
+│   ├── graph.py     # 2-node ReAct loop: agent_node ←→ tool_node → END
 │   ├── llm.py       # Shared LLM factory with auto-detected context length + safe fraction
-│   ├── state.py     # RetrievalState TypedDict (query, chat_history, query_type, etc.)
-│   ├── schemas.py   # Tier1Output, Tier2Output Pydantic models
+│   ├── state.py     # AgentState TypedDict (just messages)
 │   ├── nodes/
-│   │   ├── classify_query.py    # Routes to document_query/follow_up/general_chat
-│   │   ├── general_chat.py      # Direct LLM response for non-RAG queries
-│   │   ├── search_node.py       # ReAct search loop with bound tools
-│   │   ├── tier1_routing.py     # Structured output document routing
-│   │   ├── tier2_navigation.py  # Structured output section navigation
-│   │   └── tier3_extraction.py  # Page content assembly + map-reduce answer synthesis
+│   │   └── search_node.py       # Agent node: invokes LLM with 3 tools bound
 │   ├── tools/
-│   │   └── paperless_tools.py   # @tool: search_local_index, search_paperless, download_and_extract_document, ask_user
+│   │   └── paperless_tools.py   # @tool: search_database, search_paperless, preview_document
 │   └── prompts/
-│       ├── classify.py      # Query classification prompt
-│       ├── decomposition.py # Search agent system prompt
-│       ├── tier1.py         # Document routing prompts
-│       ├── tier2.py         # Section navigation prompts
-│       └── tier3.py         # Answer synthesis + map-reduce prompts
+│       └── decomposition.py     # Unified system prompt (search + answer)
 ├── extraction/      # PDF extraction pipeline
 │   ├── models.py    # ExtractedPage + SectionInfo (Pydantic models)
-│   ├── router.py    # Image-coverage classification (digital/scanned/mixed), skips fast path for >5 pages
+│   ├── router.py    # Image-coverage classification (digital/scanned/mixed) + LLM legibility check
 │   ├── digital.py   # PyMuPDF text + images + vector diagram rasterization
 │   ├── scanned.py   # pdf2image + PaddleOCR
 │   ├── ocr.py       # PaddleOCRService singleton (PPStructureV3, GPU auto-detect)
@@ -61,8 +51,8 @@ pipelines/
 ├── paperless/       # Paperless-ngx API client
 │   ├── client.py    # PaperlessClient with search, download, metadata
 │   └── models.py    # Pydantic models for API responses
-├── main.py          # FastAPI server: /v1/chat/completions, /v1/models, auth
-├── pipelines/paperless_rag_pipeline.py  # Pipeline class: checkpointer, SSE streaming, interrupt-as-conversation
+├── main.py          # FastAPI server: /v1/chat/completions, /v1/models, /preview/{doc_id}/{page_num}, auth
+├── pipelines/paperless_rag_pipeline.py  # Pipeline class: checkpointer, SSE streaming
 └── Dockerfile
 ```
 
@@ -70,55 +60,47 @@ pipelines/
 
 ### Graph Flow (agent/graph.py)
 ```
-classify_query ─┬─ "general_chat"    → general_chat → END
-                ├─ "follow_up"       → tier2_navigation → tier3_extraction → END
-                └─ "document_query"  → search_agent ←→ tools (ReAct)
-                                          │
-                                          ├── ask_user (interrupt for clarification)
-                                          │
-                                          └── parse_search_results → select_document (interrupt) → tier1_routing
-                                                                                                       │
-                                                                                             ┌─────────┴──────────┐
-                                                                                        tier2_navigation    paperless_fallback
-                                                                                             │                    │
-                                                                                        tier3_extraction    tier1 (retry)
-                                                                                             │
-                                                                                            END
+agent_node ←→ tool_node (ReAct loop)
+     ↓
+    END (when LLM responds without tool calls)
 ```
 
-### Query Classification (entry point)
-- `classify_query` node classifies each message as `document_query`, `follow_up`, or `general_chat`
-- `follow_up` reuses previously selected docs from checkpointed state (skips search + tier1)
-- `general_chat` responds directly via LLM without RAG pipeline
+### Simple ReAct Agent
+- 2 nodes total: `agent_node` + `tool_node`
+- **General chat**: LLM responds directly without calling any tools → END
+- **Document query**: LLM calls `search_database` → reads content → answers directly → END
+- **New document**: LLM calls `search_paperless` → downloads & extracts → answers → END
+- **Disambiguation**: LLM asks the user conversationally (no interrupts)
+- **Follow-ups**: Prior tool results persist via checkpointer; LLM sees them in context
+- `MAX_ITERATIONS = 8` hard limit on tool calls
+
+### 3 Tools
+1. `search_database(query)` — SQL ILIKE search on local Postgres; returns metadata + page content for small docs (≤5 pages), section summaries for large docs
+2. `search_paperless(query, download_id?)` — search mode (returns metadata list) or download mode (extracts, indexes, returns content)
+3. `preview_document(doc_id, pages?)` — generates markdown image links for on-demand page rendering
+
+### Document Extraction Flow
+1. Always classify PDF first via `classify_pdf()` (digital/scanned/mixed)
+2. Check paperless cached content legibility via LLM (`is_content_legible()`)
+3. If legible → use cached content
+4. If not legible → run appropriate extraction pipeline (digital/scanned/mixed)
+5. Post-extraction legibility check → if still illegible, include preview image links
+
+### Document Preview
+- `/preview/{doc_id}/{page_num}` endpoint renders pages as PNG on demand via PyMuPDF
+- Used when OCR produces illegible text — agent includes `![Page N](url)` markdown in response
+- Open WebUI renders these inline; images re-fetch on demand (not stored)
+- Requires `PIPELINES_URL` env var pointing to externally reachable server URL
 
 ### LLM Context Management (agent/llm.py)
 - Auto-detects model max context from Ollama `/api/show` (model-agnostic, per-model cache)
 - Applies `LLM_CONTEXT_FRACTION=0.4` (40% of max) as effective working limit
-- All `get_llm()` calls use effective context by default
-- Tier 3 map-reduce kicks in when content exceeds 70% of effective context
-
-### Tier 3 Map-Reduce (tier3_extraction.py)
-- Estimates tokens at ~3.5 chars/token
-- **Single pass:** if content fits within budget (normal for small docs)
-- **Map-reduce:** if content exceeds budget — map per page ("extract relevant info") → reduce (synthesize answer)
-- Includes chat_history (last 3 exchanges) for follow-up context
+- Tool results capped at `MAX_TOOL_RESULT_CHARS=30000` to prevent context overflow
 
 ### Large Document Handling
-- Documents >5 pages skip paperless cache fast path — always download actual PDF
+- Documents >5 pages: search_database returns section summaries instead of full page content
 - Vector diagrams detected via drawing count heuristic → rasterized to PNG for vision LLM
 - Section summaries include image descriptions from pages_data
-- Page limits: 20 per section, 40 total (env-configurable)
-
-### Human-in-the-Loop (interrupt)
-- **Document selection:** `select_document` uses `interrupt()` when multiple un-indexed candidates found
-- **Clarification:** `ask_user` tool triggers `_ask_user_handler` which uses `interrupt()`
-- In Open WebUI: interrupts become conversational round-trips (assistant asks, user replies, graph resumes)
-- Requires checkpointer: `MemorySaver()` for testing, `PostgresSaver` for production
-
-### Search Priority
-1. `search_local_index` — SQL ILIKE on title/summary in local Postgres
-2. `search_paperless` — only if local has no matches
-3. `ask_user` — only after 2+ failed search attempts with zero results
 
 ### Document Store
 - Uses `pg_insert(Model.__table__)` for Core inserts with `on_conflict_do_update`
@@ -158,10 +140,10 @@ uv run uvicorn main:app --host 0.0.0.0 --port 9099 --app-dir pipelines
 
 ## Running with Docker Compose (Production)
 
-See `run_instructions.md` for full deployment guide. Quick start:
+See `.claude/run_instructions.md` for full deployment guide. Quick start:
 
 ```bash
-cp .env.example .env   # Fill in TrueNAS IPs + paperless token
+cp .env.example .env   # Fill in TrueNAS IPs + paperless token + PIPELINES_URL
 docker compose up -d --build
 # Verify: curl http://<truenas-ip>:9099/health
 # Connect Open WebUI: Admin → Settings → Connections → Add OpenAI API → URL: http://<ip>:9099, Key: <your-api-key>
@@ -180,20 +162,16 @@ All on TrueNAS at LAN IP (from `.env`):
 - **asyncpg needs datetime objects, not strings** — `_parse_datetime()` helper in paperless_tools.py
 - **Sectioner parses phone numbers as page numbers** — TOC and boundary detection both validate `0 <= page_num < total_pages`; docs with ≤2 pages skip sectioning entirely
 - **pg_insert with ORM class silently fails** — always use `Model.__table__` for Core inserts with `on_conflict_do_update`
-- **ReAct loop infinite recursion** — `MAX_SEARCH_ITERATIONS = 8` hard limit in search_node.py
-- **is_scanned flag wrong for digital PDFs** — now tracks actual `overall_type` from classification
-- **Paperless cache fast path produces garbage for large docs** — skipped for docs >5 pages
+- **ReAct loop infinite recursion** — `MAX_ITERATIONS = 8` hard limit in search_node.py
+- **is_scanned flag wrong for digital PDFs** — always classify PDF first, then check legibility
+- **Paperless cache with garbage OCR used as-is** — LLM legibility check (`is_content_legible`) before accepting cache
 - **Vector diagrams invisible** — pages with >50 drawings + <100 chars text get rasterized to PNG
-- **LLM calls ask_user after successful index** — blocked by `_has_successful_index()` check in router
-- **Structured LLM output crash** — tier1/tier2 wrapped in try/except, fail gracefully
-- **Context overflow in Tier 3** — map-reduce strategy compresses before synthesis
 
 ## Code Conventions
 
 - All async — `async/await` throughout, `AsyncSession` for DB, `httpx.AsyncClient` for HTTP
 - Pydantic v2 syntax (`model_config`, no `class Config`)
 - LangGraph state updates return partial dicts — never mutate state in place
-- `with_structured_output(method="json_schema")` for Tier1/Tier2 LLM calls
 - Shared LLM factory in `agent/llm.py` — never construct ChatOllama directly in nodes
 - Unified `ExtractedPage` and `SectionInfo` Pydantic models in `extraction/models.py`
 - SSE streaming format: `data: {"choices":[{"delta":{"content":"token"}}]}\n\n`
