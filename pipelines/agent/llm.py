@@ -75,20 +75,24 @@ def get_effective_context(model: str | None = None) -> int:
     return _context_cache[model][1]
 
 
-def get_llm(temperature: float = 0, num_ctx: int | None = None) -> ChatOllama:
+def get_llm(temperature: float = 0, num_ctx: int | None = None, thinking: bool = False) -> ChatOllama:
     """Create a ChatOllama instance with the project-wide defaults.
 
     Args:
         temperature: Sampling temperature (0 = deterministic).
         num_ctx: Override context window size. If None, uses auto-detected effective context.
+        thinking: Enable the model's native thinking/reasoning mode.
     """
     ctx = num_ctx or get_effective_context()
-    return ChatOllama(
-        base_url=OLLAMA_URL,
-        model=LLM_MODEL,
-        temperature=temperature,
-        num_ctx=ctx,
-    )
+    kwargs: dict = {
+        "base_url": OLLAMA_URL,
+        "model": LLM_MODEL,
+        "temperature": temperature,
+        "num_ctx": ctx,
+    }
+    if thinking:
+        kwargs["reasoning"] = True
+    return ChatOllama(**kwargs)
 
 
 def get_structured_llm(schema, temperature: float = 0, num_ctx: int | None = None):
