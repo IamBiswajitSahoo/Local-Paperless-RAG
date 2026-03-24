@@ -1,4 +1,4 @@
-"""LangChain @tool decorated functions for paperless-ngx search and document extraction."""
+"""LangChain @tool functions — search_database, search_paperless, preview_document."""
 
 import logging
 import os
@@ -7,21 +7,26 @@ from datetime import datetime
 
 from langchain_core.tools import tool
 
-from paperless.client import PaperlessClient
-from extraction.models import ExtractedPage
-from extraction.router import DocType, classify_from_paperless_content, classify_pdf
 from extraction.digital import extract_digital_pdf
-from extraction.scanned import extract_scanned_pdf
-from extraction.vision import describe_images
 from extraction.embedding import embed_text
+from extraction.models import ExtractedPage
+from extraction.router import DocType, classify_pdf, is_content_legible
+from extraction.scanned import extract_scanned_pdf
 from extraction.sectioner import build_sections
+from extraction.vision import describe_images
+from paperless.client import PaperlessClient
 from store.db import async_session
 from store.document_store import DocumentStore
 
 logger = logging.getLogger(__name__)
 
-# ── Metadata cache for name resolution (TTL-based) ────────────
-_METADATA_CACHE_TTL = 300  # 5 minutes
+# Cap tool result size to stay within context budget (~30k chars ≈ ~8.5k tokens)
+MAX_TOOL_RESULT_CHARS = int(os.getenv("MAX_TOOL_RESULT_CHARS", "30000"))
+# Documents with this many pages or fewer get full content inline
+SMALL_DOC_THRESHOLD = int(os.getenv("SMALL_DOC_THRESHOLD", "5"))
+
+# ── Metadata cache (TTL-based) ────────────────────────────────
+_METADATA_CACHE_TTL = 300
 _metadata_cache: dict[str, tuple[float, dict]] = {}
 
 
@@ -35,19 +40,14 @@ async def _get_metadata_maps(client: PaperlessClient) -> tuple[dict, dict, dict]
 
     all_tags = await client.get_tags()
     tag_map = {t.id: t.name for t in all_tags}
-
     all_correspondents = await client.get_correspondents()
     corr_map = {c.id: c.name for c in all_correspondents}
-
     all_doc_types = await client.get_document_types()
     dtype_map = {dt.id: dt.name for dt in all_doc_types}
 
     _metadata_cache["maps"] = (now, {
-        "tags": tag_map,
-        "correspondents": corr_map,
-        "doc_types": dtype_map,
+        "tags": tag_map, "correspondents": corr_map, "doc_types": dtype_map,
     })
-
     return tag_map, corr_map, dtype_map
 
 
@@ -58,249 +58,7 @@ def _get_paperless_client() -> PaperlessClient:
     )
 
 
-@tool
-async def ask_user(
-    question: str,
-    document_name: str | None = None,
-    document_type: str | None = None,
-    tags: list[str] | None = None,
-    correspondent: str | None = None,
-) -> dict:
-    """Ask the user for more information to help find the right document.
-
-    Call this tool when search results are empty or irrelevant after 2+ attempts.
-    Pre-fill any fields you can guess from the query, leave others as None.
-    The user will confirm or correct each field.
-
-    Args:
-        question: Brief explanation of why you need more info.
-        document_name: Your best guess at the document name/title, or None.
-        document_type: Your best guess at the type (e.g. "Invoice", "Bill", "Manual"), or None.
-        tags: Any tags you think might apply, or None.
-        correspondent: Your best guess at who sent/issued the document, or None.
-
-    Returns:
-        Dict with the user's confirmed/corrected values for each field.
-    """
-    # Placeholder — the graph intercepts this tool call via interrupt()
-    return {}
-
-
-@tool
-async def search_local_index(query: str) -> list[dict]:
-    """Search the local document index for already-indexed documents matching the query.
-
-    ALWAYS call this FIRST before searching paperless-ngx. If relevant documents
-    are found here, there is no need to call search_paperless.
-
-    Results include a relevance score. Title matches are weighted 3x more than
-    tag/summary matches. Only documents with score >= 2 are returned to avoid
-    false positives from incidental keyword overlap.
-
-    Args:
-        query: Keywords to match against document titles and summaries.
-
-    Returns:
-        List of indexed documents with id, title, type, tags, summary, and page_count.
-        Empty list if no strong matches found — you should then try search_paperless.
-    """
-    keywords = query.lower().split()
-
-    async with async_session() as session:
-        store = DocumentStore(session)
-        matches = await store.search_documents(keywords, limit=10)
-
-    return [
-        {
-            "id": doc.doc_id,
-            "title": doc.title,
-            "type": doc.doc_type,
-            "tags": doc.tags,
-            "correspondent": doc.correspondent,
-            "page_count": doc.page_count,
-            "summary": (doc.summary or "")[:200],
-            "relevance_score": score,
-            "already_indexed": True,
-        }
-        for doc, score in matches
-    ]
-
-
-@tool
-async def search_paperless(query: str) -> list[dict]:
-    """Search paperless-ngx for documents matching the query.
-
-    Args:
-        query: Natural language or keyword search query.
-
-    Returns:
-        List of document metadata dicts with id, title, tags, correspondent, etc.
-        Names are resolved from IDs for tags, correspondents, and document types.
-    """
-    client = _get_paperless_client()
-    try:
-        tag_map, corr_map, dtype_map = await _get_metadata_maps(client)
-
-        result = await client.search_documents(query, page_size=10)
-        hits = []
-        for doc in result.results:
-            hits.append({
-                "id": doc.id,
-                "title": doc.title,
-                "correspondent": corr_map.get(doc.correspondent, doc.correspondent),
-                "document_type": dtype_map.get(doc.document_type, doc.document_type),
-                "tags": [tag_map.get(t, t) for t in doc.tags],
-                "page_count": doc.page_count,
-                "created": doc.created,
-            })
-        return hits
-    finally:
-        await client.close()
-
-
-@tool
-async def download_and_extract_document(doc_id: int) -> str:
-    """Download a document from paperless-ngx and extract its content into the index.
-
-    This ensures the document is available for the retrieval pipeline. If the
-    document is already indexed, this is a no-op.
-
-    Args:
-        doc_id: The paperless-ngx document ID to download and index.
-
-    Returns:
-        Status message indicating what was done.
-    """
-    async with async_session() as session:
-        store = DocumentStore(session)
-
-        # Check if already indexed
-        doc_id_str = str(doc_id)
-        if await store.document_exists(doc_id_str):
-            return f"Document {doc_id} is already indexed."
-
-        client = _get_paperless_client()
-        try:
-            # Fetch metadata
-            paperless_doc = await client.get_document(doc_id)
-            content = paperless_doc.content or ""
-
-            # Resolve tag/correspondent/type names
-            tag_names = await _resolve_tag_names(client, paperless_doc.tags)
-            correspondent_name = None
-            if paperless_doc.correspondent:
-                try:
-                    c = await client.get_correspondent(paperless_doc.correspondent)
-                    correspondent_name = c.name
-                except Exception:
-                    pass
-            doc_type_name = None
-            if paperless_doc.document_type:
-                try:
-                    dt = await client.get_document_type(paperless_doc.document_type)
-                    doc_type_name = dt.name
-                except Exception:
-                    pass
-
-            # Fast path: use paperless content if sufficient
-            fast_type = classify_from_paperless_content(content, paperless_doc.page_count)
-            if fast_type == DocType.PAPERLESS_CACHE:
-                pages_data = _split_paperless_content(content, paperless_doc.page_count or 1)
-                page_texts = [p["text"] for p in pages_data]
-                is_scanned = False
-            else:
-                # Download PDF and extract
-                pdf_bytes = await client.download_document(doc_id, original=True)
-                overall_type, page_types = classify_pdf(pdf_bytes)
-                is_scanned = overall_type in (DocType.SCANNED, DocType.MIXED)
-
-                if overall_type == DocType.DIGITAL:
-                    extracted = extract_digital_pdf(pdf_bytes)
-                elif overall_type == DocType.SCANNED:
-                    extracted = await extract_scanned_pdf(pdf_bytes)
-                else:  # MIXED
-                    extracted = await _extract_mixed_pdf(pdf_bytes, page_types)
-
-                # Build page data from unified ExtractedPage objects
-                page_texts = []
-                pages_data = []
-                for p in extracted:
-                    img_descs = []
-                    if p.is_diagram and p.images:
-                        img_descs = await describe_images(p.images)
-                    elif p.images and not p.is_diagram:
-                        img_descs = await describe_images(p.images)
-                    page_texts.append(p.text)
-                    pages_data.append({
-                        "page_num": p.page_num,
-                        "text": p.text,
-                        "image_descriptions": img_descs,
-                        "source": p.source,
-                    })
-
-            # Build sections
-            sections = await build_sections(page_texts, pages_data=pages_data)
-
-            # Generate document summary
-            summary = await _generate_summary(paperless_doc.title, page_texts)
-
-            # Store document
-            await store.upsert_document(
-                doc_id=doc_id_str,
-                title=paperless_doc.title,
-                summary=summary,
-                doc_type=doc_type_name,
-                tags=tag_names,
-                correspondent=correspondent_name,
-                page_count=paperless_doc.page_count,
-                is_scanned=is_scanned,
-                paperless_updated_at=_parse_datetime(paperless_doc.modified),
-            )
-
-            # Generate section embeddings
-            section_dicts = []
-            for s in sections:
-                sd = s.model_dump()
-                sd["summary_embedding"] = await embed_text(s.summary) if s.summary else None
-                section_dicts.append(sd)
-
-            # Store sections
-            section_records = await store.upsert_sections(doc_id_str, section_dicts)
-
-            # Build page→section mapping
-            section_map = {}
-            for sec in section_records:
-                for pn in range(sec.page_start, sec.page_end + 1):
-                    section_map[pn] = sec.id
-
-            # Store pages with content embeddings (batched commit)
-            for pd in pages_data:
-                pn = pd.get("page_num", 0)
-                page_text = pd.get("text", "")
-                content_embedding = await embed_text(page_text) if page_text else None
-                await store.upsert_page(
-                    doc_id=doc_id_str,
-                    page_num=pn,
-                    section_id=section_map.get(pn),
-                    text_content=page_text,
-                    image_descriptions=pd.get("image_descriptions"),
-                    source=pd.get("source", "digital"),
-                    content_embedding=content_embedding,
-                    commit=False,
-                )
-            await store.session.commit()
-
-            return f"Document {doc_id} ({paperless_doc.title}) indexed: {len(pages_data)} pages, {len(sections)} sections."
-
-        finally:
-            await client.close()
-
-
-# ── Helpers ──────────────────────────────────────────────────
-
-
 def _parse_datetime(value: str | datetime | None) -> datetime | None:
-    """Parse an ISO datetime string from the paperless API into a datetime object."""
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -319,6 +77,390 @@ async def _resolve_tag_names(client: PaperlessClient, tag_ids: list[int]) -> lis
         except Exception:
             names.append(f"tag_{tid}")
     return names
+
+
+def _truncate(text: str, max_chars: int = MAX_TOOL_RESULT_CHARS) -> str:
+    """Truncate text to max_chars with a note."""
+    if len(text) <= max_chars:
+        return text
+    return text[:max_chars] + "\n\n[Content truncated due to size limit]"
+
+
+# ── Tool 1: search_database ──────────────────────────────────
+
+
+@tool
+async def search_database(query: str) -> str:
+    """Search already-indexed documents in the local database.
+    Call this FIRST for any document query. Returns document metadata,
+    summaries, and page content.
+
+    Args:
+        query: 2-3 keywords to search for (e.g. "aadhaar Biswajit", "property tax 25-26")
+
+    Returns:
+        Formatted text with document info and content. If no results found,
+        you should call search_paperless next.
+    """
+    keywords = query.lower().split()
+
+    async with async_session() as session:
+        store = DocumentStore(session)
+        matches = await store.search_documents(keywords, limit=5)
+
+        if not matches:
+            return "No documents found in the local database for this query. Call search_paperless to search the paperless-ngx server."
+
+        results = []
+        for doc, score in matches:
+            parts = [
+                f"## Document: {doc.title}",
+                f"ID: {doc.doc_id} | Type: {doc.doc_type or 'N/A'} | Pages: {doc.page_count or '?'}",
+                f"Tags: {', '.join(doc.tags or []) or 'none'} | Correspondent: {doc.correspondent or 'N/A'}",
+                f"Scanned: {'yes' if doc.is_scanned else 'no'} | Relevance: {score}",
+                f"Summary: {doc.summary}",
+            ]
+
+            # Include page content for small documents
+            page_count = doc.page_count or 0
+            if page_count <= SMALL_DOC_THRESHOLD:
+                pages = await store.get_pages_for_doc(doc.doc_id)
+                for page in pages:
+                    parts.append(f"\n--- Page {page.page_num + 1} ---")
+                    if page.text_content:
+                        parts.append(page.text_content)
+                    if page.image_descriptions:
+                        for i, desc in enumerate(page.image_descriptions):
+                            if desc:
+                                parts.append(f"[Figure {i + 1}: {desc}]")
+            else:
+                # Large doc: show section summaries
+                sections = await store.get_sections_for_doc(doc.doc_id)
+                if sections:
+                    parts.append("\nSections:")
+                    for sec in sections:
+                        parts.append(
+                            f"  - {sec.label} (pages {sec.page_start + 1}-{sec.page_end + 1}): {sec.summary}"
+                        )
+                parts.append(f"\n(Large document with {page_count} pages. Content not fully loaded.)")
+
+            results.append("\n".join(parts))
+
+    return _truncate("\n\n---\n\n".join(results))
+
+
+# ── Tool 2: search_paperless ─────────────────────────────────
+
+
+@tool
+async def search_paperless(query: str = "", download_id: int | None = None) -> str:
+    """Search paperless-ngx for documents not yet in the local database.
+    Call this when search_database returns no results.
+
+    Two modes:
+    - Search mode: call with query to find matching documents.
+    - Download mode: call with download_id to download, extract, and index
+      a specific document so its content becomes available.
+
+    Args:
+        query: Keywords to search for. Required for search mode, optional for download mode.
+        download_id: Paperless document ID to download and index. When provided, skips search.
+
+    Returns:
+        Search results with metadata, or confirmation of download with content.
+    """
+    if not query and download_id is None:
+        return "Please provide a query to search or a download_id to index a specific document."
+
+    client = _get_paperless_client()
+    try:
+        if download_id is not None:
+            return await _download_and_index(client, download_id)
+
+        # Search mode
+        tag_map, corr_map, dtype_map = await _get_metadata_maps(client)
+        result = await client.search_documents(query, page_size=10)
+
+        if not result.results:
+            return "No documents found in paperless-ngx for this query."
+
+        hits = []
+        for doc in result.results:
+            hits.append(
+                f"- ID: {doc.id} | Title: {doc.title}\n"
+                f"  Type: {dtype_map.get(doc.document_type, 'N/A')} | "
+                f"Correspondent: {corr_map.get(doc.correspondent, 'N/A')}\n"
+                f"  Tags: {', '.join(tag_map.get(t, str(t)) for t in doc.tags) or 'none'} | "
+                f"Pages: {doc.page_count or '?'} | Created: {doc.created}"
+            )
+
+        header = f"Found {len(hits)} document(s) in paperless-ngx:\n\n"
+        footer = (
+            "\n\nTo index a document and read its content, call search_paperless "
+            "again with download_id=<ID>."
+        )
+        return header + "\n\n".join(hits) + footer
+
+    finally:
+        await client.close()
+
+
+async def _download_and_index(client: PaperlessClient, doc_id: int) -> str:
+    """Download, extract, and index a document. Returns formatted content."""
+    async with async_session() as session:
+        store = DocumentStore(session)
+        doc_id_str = str(doc_id)
+
+        # Check if already indexed
+        existing = await store.get_document(doc_id_str)
+        if existing:
+            # Already indexed — return its content directly
+            return await _format_indexed_doc(store, existing)
+
+        # Fetch metadata from paperless
+        paperless_doc = await client.get_document(doc_id)
+        content = paperless_doc.content or ""
+
+        # Resolve names
+        tag_names = await _resolve_tag_names(client, paperless_doc.tags)
+        correspondent_name = None
+        if paperless_doc.correspondent:
+            try:
+                c = await client.get_correspondent(paperless_doc.correspondent)
+                correspondent_name = c.name
+            except Exception:
+                pass
+        doc_type_name = None
+        if paperless_doc.document_type:
+            try:
+                dt = await client.get_document_type(paperless_doc.document_type)
+                doc_type_name = dt.name
+            except Exception:
+                pass
+
+        # Always classify the PDF first
+        pdf_bytes = await client.download_document(doc_id, original=True)
+        overall_type, page_types = classify_pdf(pdf_bytes)
+        is_scanned = overall_type in (DocType.SCANNED, DocType.MIXED)
+
+        # Try paperless cached content if legible
+        use_cache = False
+        if content:
+            use_cache = await is_content_legible(content, paperless_doc.page_count)
+
+        if use_cache:
+            logger.info("Document %d: using legible paperless cache", doc_id)
+            pages_data = _split_paperless_content(content, paperless_doc.page_count or 1)
+            page_texts = [p["text"] for p in pages_data]
+        else:
+            logger.info("Document %d: running %s extraction pipeline", doc_id, overall_type.value)
+            if overall_type == DocType.DIGITAL:
+                extracted = extract_digital_pdf(pdf_bytes)
+            elif overall_type == DocType.SCANNED:
+                extracted = await extract_scanned_pdf(pdf_bytes)
+            else:
+                extracted = await _extract_mixed_pdf(pdf_bytes, page_types)
+
+            page_texts = []
+            pages_data = []
+            for p in extracted:
+                img_descs = []
+                if p.images:
+                    img_descs = await describe_images(p.images)
+                page_texts.append(p.text)
+                pages_data.append({
+                    "page_num": p.page_num,
+                    "text": p.text,
+                    "image_descriptions": img_descs,
+                    "source": p.source,
+                })
+
+        # Build sections
+        sections = await build_sections(page_texts, pages_data=pages_data)
+
+        # Generate summary
+        summary = await _generate_summary(paperless_doc.title, page_texts)
+
+        # Store document
+        await store.upsert_document(
+            doc_id=doc_id_str,
+            title=paperless_doc.title,
+            summary=summary,
+            doc_type=doc_type_name,
+            tags=tag_names,
+            correspondent=correspondent_name,
+            page_count=paperless_doc.page_count,
+            is_scanned=is_scanned,
+            paperless_updated_at=_parse_datetime(paperless_doc.modified),
+        )
+
+        # Store sections with embeddings
+        section_dicts = []
+        for s in sections:
+            sd = s.model_dump()
+            sd["summary_embedding"] = await embed_text(s.summary) if s.summary else None
+            section_dicts.append(sd)
+        section_records = await store.upsert_sections(doc_id_str, section_dicts)
+
+        # Build page→section mapping
+        section_map = {}
+        for sec in section_records:
+            for pn in range(sec.page_start, sec.page_end + 1):
+                section_map[pn] = sec.id
+
+        # Store pages with embeddings
+        for pd in pages_data:
+            pn = pd.get("page_num", 0)
+            page_text = pd.get("text", "")
+            content_embedding = await embed_text(page_text) if page_text else None
+            await store.upsert_page(
+                doc_id=doc_id_str,
+                page_num=pn,
+                section_id=section_map.get(pn),
+                text_content=page_text,
+                image_descriptions=pd.get("image_descriptions"),
+                source=pd.get("source", "digital"),
+                content_embedding=content_embedding,
+                commit=False,
+            )
+        await store.session.commit()
+
+        # Check extraction quality
+        extracted_text = " ".join(page_texts).strip()
+        extraction_legible = True
+        if extracted_text:
+            extraction_legible = await is_content_legible(extracted_text, len(pages_data))
+
+        # Return content
+        doc = await store.get_document(doc_id_str)
+        result = await _format_indexed_doc(store, doc)
+
+        if not extraction_legible or not extracted_text:
+            pipelines_url = os.getenv("PIPELINES_URL", "http://localhost:9099")
+            preview_links = "\n".join(
+                f"![Page {i + 1}]({pipelines_url}/preview/{doc_id}/{i})"
+                for i in range(paperless_doc.page_count or len(pages_data))
+            )
+            result += (
+                "\n\nWARNING: The extracted text may be illegible. "
+                "Include these page preview images in your response so the user "
+                "can view the document:\n" + preview_links
+            )
+
+        return result
+
+
+async def _format_indexed_doc(store: DocumentStore, doc) -> str:
+    """Format an indexed document with its page content for the LLM."""
+    parts = [
+        f"## Document: {doc.title}",
+        f"ID: {doc.doc_id} | Type: {doc.doc_type or 'N/A'} | Pages: {doc.page_count or '?'}",
+        f"Tags: {', '.join(doc.tags or []) or 'none'} | Correspondent: {doc.correspondent or 'N/A'}",
+        f"Scanned: {'yes' if doc.is_scanned else 'no'}",
+        f"Summary: {doc.summary}",
+    ]
+
+    page_count = doc.page_count or 0
+    if page_count <= SMALL_DOC_THRESHOLD:
+        pages = await store.get_pages_for_doc(doc.doc_id)
+        for page in pages:
+            parts.append(f"\n--- Page {page.page_num + 1} ---")
+            if page.text_content:
+                parts.append(page.text_content)
+            if page.image_descriptions:
+                for i, desc in enumerate(page.image_descriptions):
+                    if desc:
+                        parts.append(f"[Figure {i + 1}: {desc}]")
+    else:
+        sections = await store.get_sections_for_doc(doc.doc_id)
+        if sections:
+            parts.append("\nSections:")
+            for sec in sections:
+                parts.append(
+                    f"  - {sec.label} (pages {sec.page_start + 1}-{sec.page_end + 1}): {sec.summary}"
+                )
+        parts.append(f"\n(Large document with {page_count} pages. Content not fully loaded.)")
+
+    return _truncate("\n".join(parts))
+
+
+# ── Tool 3: preview_document ─────────────────────────────────
+
+
+@tool
+async def preview_document(doc_id: int, pages: str = "all") -> str:
+    """Get visual page previews for a document as inline images.
+    Use this when extracted text is illegible or the user wants to SEE the document.
+
+    Args:
+        doc_id: The paperless-ngx document ID.
+        pages: Which pages to preview. "all", "1-3", or "5". Defaults to "all". Max 10 pages.
+
+    Returns:
+        Markdown image links that render as inline images in the chat.
+    """
+    pipelines_url = os.getenv("PIPELINES_URL", "http://localhost:9099")
+
+    # Determine total page count
+    total_pages = None
+    async with async_session() as session:
+        store = DocumentStore(session)
+        doc = await store.get_document(str(doc_id))
+        if doc and doc.page_count:
+            total_pages = doc.page_count
+
+    if total_pages is None:
+        # Fetch from paperless if not in local DB
+        client = _get_paperless_client()
+        try:
+            paperless_doc = await client.get_document(doc_id)
+            total_pages = paperless_doc.page_count or 1
+        finally:
+            await client.close()
+
+    # Parse page spec
+    page_nums = _parse_page_spec(pages, total_pages)
+
+    # Cap at 10 pages
+    if len(page_nums) > 10:
+        page_nums = page_nums[:10]
+
+    lines = [f"Preview of document {doc_id} ({len(page_nums)} page(s)):\n"]
+    for pn in page_nums:
+        # page_nums are 1-based, endpoint is 0-based
+        lines.append(f"![Page {pn}]({pipelines_url}/preview/{doc_id}/{pn - 1})")
+
+    return "\n".join(lines)
+
+
+def _parse_page_spec(spec: str, total_pages: int) -> list[int]:
+    """Parse a page spec like 'all', '1-3', '5' into a list of 1-based page numbers."""
+    spec = spec.strip().lower()
+    if spec == "all":
+        return list(range(1, total_pages + 1))
+
+    pages = set()
+    for part in spec.split(","):
+        part = part.strip()
+        if "-" in part:
+            start, end = part.split("-", 1)
+            try:
+                s, e = int(start.strip()), int(end.strip())
+                pages.update(range(max(1, s), min(total_pages, e) + 1))
+            except ValueError:
+                pass
+        else:
+            try:
+                p = int(part)
+                if 1 <= p <= total_pages:
+                    pages.add(p)
+            except ValueError:
+                pass
+
+    return sorted(pages) if pages else list(range(1, total_pages + 1))
+
+
+# ── Helpers ──────────────────────────────────────────────────
 
 
 def _split_paperless_content(content: str, page_count: int) -> list[dict]:
@@ -341,7 +483,7 @@ def _split_paperless_content(content: str, page_count: int) -> list[dict]:
 
 
 async def _extract_mixed_pdf(
-    pdf_bytes: bytes, page_types: dict[int, "DocType"]
+    pdf_bytes: bytes, page_types: dict[int, DocType]
 ) -> list[ExtractedPage]:
     """Extract a mixed PDF page-by-page based on per-page classification."""
     import fitz
@@ -349,12 +491,11 @@ async def _extract_mixed_pdf(
     from extraction.scanned import ocr_page, _image_to_bytes, _is_diagram_page
     from pdf2image import convert_from_bytes
 
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     ocr_dpi = int(os.getenv("OCR_DPI", "200"))
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     pil_images = convert_from_bytes(pdf_bytes, dpi=ocr_dpi)
 
     pages: list[ExtractedPage] = []
-
     for page_num in range(len(doc)):
         page = doc[page_num]
         ptype = page_types.get(page_num, DocType.DIGITAL)
@@ -372,11 +513,8 @@ async def _extract_mixed_pdf(
             source = "ocr"
 
         pages.append(ExtractedPage(
-            page_num=page_num,
-            text=text,
-            images=images,
-            is_diagram=is_diagram,
-            source=source,
+            page_num=page_num, text=text, images=images,
+            is_diagram=is_diagram, source=source,
         ))
 
     doc.close()
@@ -390,7 +528,6 @@ async def _generate_summary(title: str, page_texts: list[str]) -> str:
     ollama_url = os.getenv("OLLAMA_URL", "http://localhost:11434")
     llm_model = os.getenv("LLM_MODEL", "gpt-oss:20b")
 
-    # Use first and last page content for summary context
     context = page_texts[0][:500] if page_texts else ""
     if len(page_texts) > 1:
         context += "\n...\n" + page_texts[-1][:500]
@@ -403,8 +540,8 @@ async def _generate_summary(title: str, page_texts: list[str]) -> str:
     )
 
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(
+        async with httpx.AsyncClient(timeout=60.0) as http_client:
+            resp = await http_client.post(
                 f"{ollama_url}/api/generate",
                 json={"model": llm_model, "prompt": prompt, "stream": False},
             )
