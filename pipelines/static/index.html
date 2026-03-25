@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paperless RAG</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 600px;
+           margin: 80px auto; padding: 0 20px; color: #e0e0e0; background: #1a1a2e; }
+    h1 { font-size: 1.5rem; }
+    p { line-height: 1.6; color: #a0a0b8; }
+    code { background: #16213e; padding: 2px 6px; border-radius: 4px; font-size: 0.9em; }
+    a { color: #7c83ff; }
+    .status { color: #4ade80; }
+  </style>
+</head>
+<body>
+  <h1>Paperless RAG Pipeline</h1>
+  <p class="status">&#x2713; Server is running</p>
+  <p>This is the API backend for the <strong>Paperless RAG</strong> agent.
+     It provides an OpenAI-compatible chat interface for querying your
+     paperless-ngx documents.</p>
+  <p>Connect this server to <a href="https://github.com/open-webui/open-webui">Open WebUI</a>
+     as an OpenAI-compatible endpoint:</p>
+  <p><code>Settings &rarr; Connections &rarr; Add OpenAI API</code></p>
+  <p>Endpoints: <code>/v1/models</code> &middot; <code>/v1/chat/completions</code>
+     &middot; <code>/health</code></p>
+</body>
+</html>

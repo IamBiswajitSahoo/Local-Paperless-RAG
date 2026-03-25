@@ -7,6 +7,7 @@ from datetime import datetime
 
 from langchain_core.tools import tool
 
+from agent.context import get_preview_base_url
 from extraction.digital import extract_digital_pdf
 from extraction.embedding import embed_text
 from extraction.models import ExtractedPage
@@ -336,9 +337,9 @@ async def _download_and_index(client: PaperlessClient, doc_id: int) -> str:
         result = await _format_indexed_doc(store, doc)
 
         if not extraction_legible or not extracted_text:
-            pipelines_url = os.getenv("PIPELINES_URL", "http://localhost:9099")
+            base_url = get_preview_base_url()
             preview_links = "\n".join(
-                f"![Page {i + 1}]({pipelines_url}/preview/{doc_id}/{i})"
+                f"![Page {i + 1}]({base_url}/preview/{doc_id}/{i})"
                 for i in range(paperless_doc.page_count or len(pages_data))
             )
             result += (
@@ -399,7 +400,7 @@ async def preview_document(doc_id: int, pages: str = "all") -> str:
     Returns:
         Markdown image links that render as inline images in the chat.
     """
-    pipelines_url = os.getenv("PIPELINES_URL", "http://localhost:9099")
+    base_url = get_preview_base_url()
 
     # Determine total page count
     total_pages = None
@@ -428,7 +429,7 @@ async def preview_document(doc_id: int, pages: str = "all") -> str:
     lines = [f"Preview of document {doc_id} ({len(page_nums)} page(s)):\n"]
     for pn in page_nums:
         # page_nums are 1-based, endpoint is 0-based
-        lines.append(f"![Page {pn}]({pipelines_url}/preview/{doc_id}/{pn - 1})")
+        lines.append(f"![Page {pn}]({base_url}/preview/{doc_id}/{pn - 1})")
 
     return "\n".join(lines)
 

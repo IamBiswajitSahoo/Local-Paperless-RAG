@@ -13,7 +13,7 @@ services:
       - PAPERLESS_URL=http://192.168.29.3:30070
       - PAPERLESS_TOKEN=<your-token>
       - POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
-      - PIPELINES_URL=http://192.168.29.3:9099
+      - PIPELINES_URL=https://rag-pipeline.bsahoo.org
       - LLM_MODEL=gpt-oss:20b
       - VISION_MODEL=llava:13b
       - EMBED_MODEL=nomic-embed-text

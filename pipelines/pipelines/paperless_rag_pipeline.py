@@ -10,7 +10,9 @@ import logging
 import os
 import time
 import uuid
+from datetime import datetime
 from typing import AsyncGenerator
+from zoneinfo import ZoneInfo
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
@@ -113,7 +115,7 @@ class Pipeline:
                         yield _sse_chunk(text, chunk_id)
                         answer_streamed = True
 
-            # Show tool calls as annotations inside think block
+            # Show tool calls as code-formatted annotations inside think block
             elif kind == "on_tool_start":
                 if not think_open:
                     yield _sse_chunk("<think>\n", chunk_id)
@@ -124,7 +126,7 @@ class Pipeline:
                     args_str = ", ".join(f"{k}={v!r}" for k, v in tool_input.items())
                 else:
                     args_str = str(tool_input)
-                yield _sse_chunk(f"\n{tool_label}({args_str})\n", chunk_id)
+                yield _sse_chunk(f"\n`>> {tool_label}({args_str})`\n", chunk_id)
 
         # Close think if still open
         if think_open:
@@ -147,8 +149,14 @@ class Pipeline:
         user_messages = [m for m in messages if m.get("role") == "user"]
         latest_query = user_messages[-1]["content"] if user_messages else ""
 
-        # Build the message list: system prompt + conversation history + current query
-        msg_list = [SystemMessage(content=AGENT_SYSTEM_PROMPT)]
+        # Build the message list: system prompt with current date/time + conversation history
+        tz = ZoneInfo(os.getenv("TZ", "Asia/Kolkata"))
+        now = datetime.now(tz)
+        time_context = (
+            f"\n\nCURRENT DATE/TIME: {now.strftime('%A, %d %B %Y, %I:%M %p')} "
+            f"({now.strftime('%Z')})"
+        )
+        msg_list = [SystemMessage(content=AGENT_SYSTEM_PROMPT + time_context)]
 
         # Add conversation history (all but the last user message)
         for m in messages[:-1]:

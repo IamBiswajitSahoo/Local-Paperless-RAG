@@ -2,9 +2,12 @@
 
 import logging
 import os
+from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
+
+from agent.context import set_preview_base_url
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -61,6 +64,10 @@ async def chat_completions(
 
     body = await request.json()
 
+    # Derive the externally-reachable base URL for preview images so they
+    # resolve correctly regardless of whether the user is on LAN or WAN.
+    _set_preview_url_from_request(request)
+
     # Inject chat_id from Open WebUI header (requires ENABLE_FORWARD_USER_INFO_HEADERS=true)
     if not body.get("chat_id"):
         header_chat_id = request.headers.get("X-OpenWebUI-Chat-Id")
@@ -113,6 +120,36 @@ async def preview_page(doc_id: int, page_num: int):
     return Response(content=png_bytes, media_type="image/png")
 
 
+_STATIC_DIR = Path(__file__).parent / "static"
+
+
+@app.get("/", response_class=HTMLResponse)
+async def root():
+    """Landing page for the pipelines server."""
+    return (_STATIC_DIR / "index.html").read_text()
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+def _set_preview_url_from_request(request: Request) -> None:
+    """Derive the preview base URL from the incoming request headers.
+
+    When the pipelines server is directly behind a reverse proxy, the proxy
+    sets X-Forwarded-Proto/Host headers reflecting the user's actual URL.
+    This lets preview image URLs resolve correctly on both LAN and WAN.
+
+    When Open WebUI is the intermediary (not behind a reverse proxy), these
+    headers won't carry the user's browser origin — in that case, set
+    PIPELINES_URL to the externally reachable URL of the pipelines server.
+    """
+    # Reverse-proxy headers (useful when pipelines is directly behind a proxy)
+    fwd_proto = request.headers.get("x-forwarded-proto")
+    fwd_host = request.headers.get("x-forwarded-host")
+    if fwd_proto and fwd_host:
+        set_preview_base_url(f"{fwd_proto}://{fwd_host}")
+        return
+
+    # Otherwise fall through to PIPELINES_URL env var (handled by get_preview_base_url)
