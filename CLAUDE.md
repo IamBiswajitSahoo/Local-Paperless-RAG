@@ -28,6 +28,7 @@ pipelines/
 │   ├── graph.py     # 2-node ReAct loop: agent_node ←→ tool_node → END
 │   ├── llm.py       # Shared LLM factory with auto-detected context length + safe fraction
 │   ├── state.py     # AgentState TypedDict (just messages)
+│   ├── context.py   # Request-scoped context vars (preview base URL)
 │   ├── nodes/
 │   │   └── search_node.py       # Agent node: invokes LLM with 3 tools bound
 │   ├── tools/
@@ -51,8 +52,11 @@ pipelines/
 ├── paperless/       # Paperless-ngx API client
 │   ├── client.py    # PaperlessClient with search, download, metadata
 │   └── models.py    # Pydantic models for API responses
-├── main.py          # FastAPI server: /v1/chat/completions, /v1/models, /preview/{doc_id}/{page_num}, auth
-├── pipelines/paperless_rag_pipeline.py  # Pipeline class: checkpointer, SSE streaming
+├── static/
+│   └── index.html   # Landing page served at /
+├── main.py          # FastAPI server: /v1/chat/completions, /v1/models, /preview/{doc_id}/{page_num}, /, auth
+├── pipelines/
+│   └── paperless_rag_pipeline.py  # Pipeline class: checkpointer, SSE streaming
 └── Dockerfile
 ```
 
