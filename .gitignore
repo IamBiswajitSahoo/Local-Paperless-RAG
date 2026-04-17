@@ -12,5 +12,7 @@ wheels/
 # Environment secrets
 .env
 
-# Raw Data Vault
-vault/
+# Vault — track structure and workflows, ignore binary test files
+vault/**/*.pdf
+vault/**/*.doc
+vault/**/*.docx

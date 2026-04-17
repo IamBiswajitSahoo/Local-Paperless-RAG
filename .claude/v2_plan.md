@@ -13,10 +13,10 @@ This is a **guide-along project** — Claude provides step-by-step guidance; the
 - [x] 1. Archive affected codebase folders and document what's being replaced
 - [x] 2. Set up LiteParse documentation cache (lazy-load pattern for `docs/liteparse.md`)
 - [x] 3. Design the 3-layer vault structure (`raw/`, `wiki/`, schema config) with directory conventions and metadata frontmatter
-- [ ] 4. Plan the revised extraction flow (classify → extract via LiteParse with local PaddleOCR service on TrueNAS)
+- [x] 4. Plan the revised extraction flow (classify → extract via LiteParse with local PaddleOCR service on TrueNAS)
 - [ ] 5. Refactor `search_paperless` and `download_paperless` to integrate with the new vault + PaddleOCR discovery
 - [ ] 6. Define the 5 core functions — signatures and responsibilities in the new architecture
-- [ ] 7. Outline ingest/query/lint workflows that the schema config will govern
+- [x] 7. Outline ingest/query/lint workflows that the schema config will govern
 - [x] 8. Map the database's new role (thin index only, no document content) and migration strategy
 
 ---
