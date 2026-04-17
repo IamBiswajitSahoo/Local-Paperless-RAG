@@ -6,8 +6,9 @@ dist/
 wheels/
 *.egg-info
 
-# Virtual environments
+# Virtual environments (root and nested service venvs)
 .venv
+**/.venv
 
 # Environment secrets
 .env

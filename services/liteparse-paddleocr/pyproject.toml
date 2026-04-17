@@ -1,17 +1,17 @@
 [project]
-name = "paddleocr-liteparse"
+name = "liteparse-paddleocr"
 version = "0.1.0"
-description = "Add your description here"
+description = "LiteParse-compatible PaddleOCR HTTP service with GPU auto-detection"
 readme = "README.md"
-requires-python = ">=3.12,<3.14"
+requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.131.0",
-    "numpy>=2.4.2",
-    "paddleocr>=3.4.0",
-    "paddlepaddle>=3.3.0",
-    "pillow>=12.1.1",
-    "python-multipart>=0.0.22",
-    "uvicorn>=0.41.0",
+    "fastapi>=0.115.0",
+    "numpy>=1.26",
+    "paddleocr>=2.7",
+    "paddlepaddle>=2.6",
+    "pillow>=10.0",
+    "python-multipart>=0.0.9",
+    "uvicorn>=0.30.0",
 ]
 
 [tool.uv.sources]
