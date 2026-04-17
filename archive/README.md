@@ -2,7 +2,12 @@
 
 Pre-v2 code preserved as read-only reference during the LiteParse rewrite.
 
-## v1/ — Original Extraction Pipeline
+## v1/ — Original Extraction Pipeline + CLAUDE.md
+
+`v1/CLAUDE.md` — snapshot of project instructions before the v2 rewrite. Contains
+the original project structure, architecture decisions, bug patterns, and code
+conventions from the v1 pipeline. Reference this when you need context on how
+things worked before the vault/LiteParse restructure.
 
 | Original Path | What It Did | Replacement |
 |---|---|---|
