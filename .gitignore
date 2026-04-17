@@ -11,3 +11,6 @@ wheels/
 
 # Environment secrets
 .env
+
+# Raw Data Vault
+vault/

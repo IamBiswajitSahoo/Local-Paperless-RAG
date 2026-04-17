@@ -180,6 +180,16 @@ All on TrueNAS at LAN IP (from `.env`):
 - Unified `ExtractedPage` and `SectionInfo` Pydantic models in `extraction/models.py`
 - SSE streaming format: `data: {"choices":[{"delta":{"content":"token"}}]}\n\n`
 
+## LiteParse docs
+
+Local cache at `docs/liteparse/liteparse.md`. Lookup rule:
+
+1. Grep `docs/liteparse/liteparse.md` for the topic first
+2. If absent, `WebFetch` from <https://docs.cloud.llamaindex.ai/category/liteparse>, extract the relevant section + one level of adjacent context, append under the matching `##` heading
+3. Cite the source anchor in the appended block
+
+Never overwrite existing sections — only append new content.
+
 ## Git
 
 - Remote uses SSH alias: `git@github-personal:IamBiswajitSahoo/Local-Paperless-RAG.git`
