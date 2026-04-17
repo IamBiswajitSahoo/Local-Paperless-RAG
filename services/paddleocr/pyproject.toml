@@ -1,0 +1,15 @@
+[project]
+name = "paddleocr-service"
+version = "0.1.0"
+description = "PaddleOCR HTTP service for PDF/image OCR via PPStructureV3"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.135.1",
+    "markdownify>=1.2.2",
+    "paddleocr>=3.4.0",
+    "paddlepaddle>=3.3.0",
+    "paddlex[ocr]>=3.4.2",
+    "python-multipart>=0.0.26",
+    "uvicorn>=0.42.0",
+]
