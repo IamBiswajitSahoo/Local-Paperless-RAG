@@ -156,15 +156,16 @@ LiteParse service + PdfParser protocol + ExtractDocument tool. Depends on 5A, 5D
 
 Deploy LiteParse as a standalone FastAPI service, same pattern as `services/liteparse-paddleocr/`.
 
-- [ ] `services/liteparse/server.py` — FastAPI app wrapping `liteparse` Python package
+- [x] `services/liteparse/server.py` — FastAPI app wrapping `liteparse` Python package
   - `POST /parse` — accepts multipart PDF, returns `{text, pages: [{page_num, text}], page_count, method}`
-  - `GET /health` — returns `{status, parse_backend}`
-  - Configures OCR via `PADDLEOCR_URL` env var → `LiteParse(ocr_server_url=...)`
-- [ ] `services/liteparse/pyproject.toml` — deps: `liteparse`, `fastapi`, `uvicorn`, `python-multipart`
-- [ ] `services/liteparse/Dockerfile` — Python base + Node.js 18+ install + `npm i -g @llamaindex/liteparse`
-- [ ] `services/liteparse/README.md` — build/run instructions, service contract
-- [ ] Test locally: parse a digital PDF, parse a scanned PDF (with PaddleOCR backend)
-- [ ] Add `LITEPARSE_URL` to `.env` and `.env.example`
+  - `GET /health` — returns `{status, parse_backend, ocr_url}`
+  - Configures OCR via `PADDLEOCR_URL` env var → `parser.parse(..., ocr_server_url=...)`
+- [x] `services/liteparse/pyproject.toml` — deps: `liteparse`, `fastapi`, `uvicorn`, `python-multipart`
+- [x] `services/liteparse/Dockerfile` — Python base + Node.js 22 install + `npm i -g @llamaindex/liteparse`
+- [x] `services/liteparse/README.md` — build/run instructions, service contract
+- [x] Test locally: parsed scanned Aadhaar card PDF (2 pages) with PaddleOCR backend — text extracted
+- [x] Add `LITEPARSE_URL` and `PARSE_BACKEND` to `.env` and `.env.example`
+- [x] Fix: added ISO 639-3 language aliases to `liteparse-paddleocr/server.py` (`eng→en`, `fra→fr`, etc.)
 - [ ] **Commit:** `v2: Add LiteParse service`
 
 #### 5E-2: PdfParser protocol (`pipelines/extraction/`)

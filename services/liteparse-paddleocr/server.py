@@ -44,6 +44,18 @@ class PaddleOCRServer:
     def normalize_language(language: str) -> str:
         normalized = language.lower()
         aliases = {
+            # ISO 639-3 (LiteParse sends these)
+            "eng": "en",
+            "fra": "fr",
+            "deu": "german",
+            "spa": "es",
+            "por": "pt",
+            "ita": "it",
+            "hin": "hi",
+            "jpn": "japan",
+            "kor": "korean",
+            "zho": "ch",
+            # ISO 639-1 / other
             "zh": "ch",
             "zh-cn": "ch",
             "zh-hans": "ch",

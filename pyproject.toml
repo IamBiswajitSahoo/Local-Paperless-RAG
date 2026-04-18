@@ -32,6 +32,7 @@ dependencies = [
 members = [
     "services/paddleocr",
     "services/liteparse-paddleocr",
+    "services/liteparse",
 ]
 
 [dependency-groups]
