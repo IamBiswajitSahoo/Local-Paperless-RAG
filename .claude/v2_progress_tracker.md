@@ -103,18 +103,18 @@ Foundation tools for vault file I/O, scoped to `$VAULT_ROOT`.
 - [x] Unit tests for each tool (happy path + path-escape rejection) — 45 tests
 - [x] Shared utilities: `_vault.py` (path scoping), `_state.py` (staleness), `_edit.py` (string replacement)
 - [x] Grep falls back to Python `re` when ripgrep is not installed
-- [ ] **Commit:** `feat(v2): file tools — Read, Write, Edit, Glob, Grep`
+- [x] **Commit:** `c6356c7` — v2: Add Phase 5A file tools
 
 ### Phase 5B — Vault Tools (`vault_tools.py`)
 
 Domain-specific frontmatter operations for context-window conservation.
 
-- [ ] `ReadFrontmatter(file_path)` → `dict` of YAML frontmatter keys
-- [ ] `WriteFrontmatter(file_path, frontmatter)` → `{success: bool, path: str}`
+- [x] `ReadFrontmatter(file_path)` → `dict` of YAML frontmatter keys
+- [x] `WriteFrontmatter(file_path, frontmatter)` → `{success: bool, path: str}`
   - If file exists: replace frontmatter, preserve body
   - If file is new: write frontmatter + empty body
-- [ ] Handle edge cases: no frontmatter in file, malformed YAML, empty file
-- [ ] Unit tests for read/write/round-trip/edge cases
+- [x] Handle edge cases: no frontmatter in file, malformed YAML, empty file
+- [x] Unit tests for read/write/round-trip/edge cases — 28 tests
 - [ ] **Commit:** `feat(v2): vault tools — ReadFrontmatter, WriteFrontmatter`
 
 ### Phase 5C — Index Tools (`index_tools.py`)
