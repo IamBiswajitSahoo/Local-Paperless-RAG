@@ -198,17 +198,18 @@ Pluggable parser interface — swap LiteParse for another backend by deploying a
 
 Shell, web, and tool discovery. Independent of other phases.
 
-- [ ] `Bash(command, timeout?)` → `{stdout, stderr, exit_code}`
+- [x] `Bash(command, timeout?)` → `{stdout, stderr, exit_code}`
   - Sandboxed: disallow destructive commands, cap timeout at 120s
-- [ ] `WebFetch(url)` → `{status, content, content_type}`
+- [x] `WebFetch(url)` → `{status, content, content_type}`
   - Proxied through Crawl4AI on TrueNAS (`$CRAWL4AI_URL`)
 - [-] `WebSearch(query, limit?)` → deferred — no workflow needs it yet; revisit when a use case emerges (SearXNG or DuckDuckGo API)
-- [ ] `ToolSearch(query)` → `list[{name, description, parameters}]`
+- [x] `ToolSearch(query)` → `list[{name, description, parameters}]`
   - Returns matching tool definitions from the registered tool list
   - Used for deferred tool loading — agent discovers tools at runtime
-- [ ] Add `CRAWL4AI_URL` to `.env.example`
-- [ ] Unit tests
-- [ ] **Commit:** `feat(v2): utilities — Bash, WebFetch, WebSearch, ToolSearch`
+  - `register_tools_for_search()` populates registry from LangChain tool list
+- [x] Add `CRAWL4AI_URL` to `.env.example`
+- [x] Unit tests — 32 tests + 3 integration tests (live Crawl4AI)
+- [ ] **Commit:** `v2: Add Phase 5F utility tools — Bash, WebFetch, ToolSearch`
 
 ### Phase 5G — Tool Registration + Wiring
 
