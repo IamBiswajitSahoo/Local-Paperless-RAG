@@ -148,20 +148,50 @@ Paperless-ngx API tools. Rewrite — salvage search logic from v1, drop download
 - [x] Unit tests (mock PaperlessClient) — 30 tests
 - [x] **Commit:** `929745f` — v2: Add Phase 5D paperless tools
 
-### Phase 5E — Extraction Tools (`extraction_tools.py`)
+### Phase 5E — Extraction Tools
 
-LiteParse + PaddleOCR extraction. Depends on 5A, 5B, 5D.
+LiteParse service + PdfParser protocol + ExtractDocument tool. Depends on 5A, 5D.
 
-- [ ] `ExtractDocument(raw_path)` → `{content, pages, page_count, images, method}`
-  - Classify PDF (digital/scanned/mixed) via `classify_pdf` helper
-  - Digital → LiteParse direct
-  - Scanned → LiteParse + PaddleOCR backend (`$PADDLEOCR_URL`)
-  - Returns markdown + per-page content + image manifest
-  - Does NOT write to vault — caller uses Write/WriteFrontmatter for that
-- [ ] Internal helper: `classify_pdf(pdf_bytes)` → `DocType` enum (not an agent tool)
-- [ ] Pydantic models: `ExtractResult`, `PageMeta`, `ImageRef` in `models.py`
-- [ ] Integration test: extract a real digital PDF, extract a real scanned PDF
-- [ ] **Commit:** `feat(v2): extraction tools — ExtractDocument`
+#### 5E-1: LiteParse service (`services/liteparse/`)
+
+Deploy LiteParse as a standalone FastAPI service, same pattern as `services/liteparse-paddleocr/`.
+
+- [ ] `services/liteparse/server.py` — FastAPI app wrapping `liteparse` Python package
+  - `POST /parse` — accepts multipart PDF, returns `{text, pages: [{page_num, text}], page_count, method}`
+  - `GET /health` — returns `{status, parse_backend}`
+  - Configures OCR via `PADDLEOCR_URL` env var → `LiteParse(ocr_server_url=...)`
+- [ ] `services/liteparse/pyproject.toml` — deps: `liteparse`, `fastapi`, `uvicorn`, `python-multipart`
+- [ ] `services/liteparse/Dockerfile` — Python base + Node.js 18+ install + `npm i -g @llamaindex/liteparse`
+- [ ] `services/liteparse/README.md` — build/run instructions, service contract
+- [ ] Test locally: parse a digital PDF, parse a scanned PDF (with PaddleOCR backend)
+- [ ] Add `LITEPARSE_URL` to `.env` and `.env.example`
+- [ ] **Commit:** `v2: Add LiteParse service`
+
+#### 5E-2: PdfParser protocol (`pipelines/extraction/`)
+
+Pluggable parser interface — swap LiteParse for another backend by deploying a new service and changing an env var.
+
+- [ ] `pipelines/extraction/protocol.py` — `PdfParser` Protocol with `async parse(pdf_path: Path) -> ParseResult`
+  - `ParseResult` dataclass: `text` (full markdown), `pages` (list of `PageResult`), `page_count`, `method` (backend name)
+  - `PageResult` dataclass: `page_num`, `text`
+- [ ] `pipelines/extraction/liteparse.py` — `LiteParseParser` class implementing `PdfParser`
+  - HTTP client: uploads PDF to `$LITEPARSE_URL/parse`, maps response to `ParseResult`
+  - Constructor takes `service_url` (from env) and `timeout`
+- [ ] `pipelines/extraction/__init__.py` — `get_parser(backend?)` factory
+  - Reads `PARSE_BACKEND` env var (default `"liteparse"`), returns configured `PdfParser`
+- [ ] Unit tests (mock HTTP responses)
+- [ ] **Commit:** `v2: Add PdfParser protocol + LiteParseParser client`
+
+#### 5E-3: ExtractDocument tool (`pipelines/agent/tools/extraction_tools.py`)
+
+- [ ] `ExtractDocument(raw_path)` → `{text, pages, page_count, method}`
+  - Calls `get_parser().parse(vault_path)` — delegates to the configured backend
+  - Validates `raw_path` is under `$VAULT_ROOT` and exists
+  - Returns markdown + per-page content — does NOT write to vault
+  - No `classify_pdf` needed — LiteParse auto-detects digital vs scanned pages
+- [ ] Unit tests (mock parser)
+- [ ] Integration test: extract a real digital PDF + a real scanned PDF via live LiteParse service
+- [ ] **Commit:** `v2: Add Phase 5E extraction tool — ExtractDocument`
 
 ### Phase 5F — Utilities (`utilities.py`)
 

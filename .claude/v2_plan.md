@@ -95,17 +95,20 @@ This is a **guide-along project** — Claude provides step-by-step guidance; the
 | `vault_tools.py` | `ReadFrontmatter`, `WriteFrontmatter` | YAML frontmatter parsing/writing without touching body |
 | `index_tools.py` | `SearchIndex`, `UpsertIndex` | Postgres `wiki_index` thin presence index |
 | `paperless_tools.py` | `SearchPaperless`, `DownloadPaperless` | Paperless-ngx API (search hits, PDF download) |
-| `extraction_tools.py` | `ExtractDocument` | Classify + LiteParse/PaddleOCR extraction |
+| `extraction_tools.py` | `ExtractDocument` | LiteParse service + PaddleOCR backend via `PdfParser` protocol |
 | `utilities.py` | `Bash`, `WebFetch`, `ToolSearch` | Shell, HTTP fetch (Crawl4AI), tool discovery. `WebSearch` deferred |
 
 **Key decisions:**
 - Tools return structured data (dicts/lists), not formatted strings
 - File tools are scoped to `$VAULT_ROOT` — no arbitrary filesystem access
 - `ExtractDocument` returns markdown in memory; writing to vault is a separate tool call
-- `classify_pdf` stays as an internal helper, not an agent tool
+- `classify_pdf` dropped — LiteParse auto-detects digital vs scanned pages internally
 - `DownloadPaperless` is idempotent by default (`force=True` to re-download)
 - `WebFetch` proxied through Crawl4AI on TrueNAS; `WebSearch` deferred (no workflow needs it)
-- New Pydantic models in `pipelines/agent/tools/models.py`: `ExtractResult`, `PageMeta`, `ImageRef`, `PaperlessHit`, `DownloadResult`
+- Extraction uses **protocol pattern**: `PdfParser` protocol in `pipelines/extraction/protocol.py`, concrete `LiteParseParser` HTTP client in `pipelines/extraction/liteparse.py`, factory in `pipelines/extraction/__init__.py` reads `PARSE_BACKEND` env var. Swap parser by deploying a new service + changing the env var — zero changes to tool code.
+- LiteParse runs as a **separate FastAPI service** (`services/liteparse/`) — Python server wrapping the `liteparse` Python package (which shells out to the Node `lit` CLI). Dockerfile installs Node.js + `@llamaindex/liteparse` alongside Python. Same pattern as `services/liteparse-paddleocr/`.
+- Service contract: `POST /parse` (multipart PDF upload) → `{text, pages, page_count, method}`, `GET /health` → `{status, device}`. The service configures OCR internally via `PADDLEOCR_URL` env var passed to `LiteParse(ocr_server_url=...)`.
+- `LITEPARSE_URL` env var points the main app at the LiteParse service (e.g. `http://192.168.29.3:8200`)
 
 **Implementation phases:** 5A (file) → 5B (vault) → 5C (index) → 5D (paperless) → 5E (extraction) → 5F (utilities) → 5G (wiring). See `v2_progress_tracker.md` for the detailed checklist.
 
