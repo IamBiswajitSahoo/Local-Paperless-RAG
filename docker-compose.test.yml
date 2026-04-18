@@ -1,0 +1,25 @@
+# docker-compose.test.yml
+# Throwaway Postgres for pytest — runs on port 5433 to avoid clashing
+# with the dev database on 5432.
+#
+# Usage:
+#   docker compose -f docker-compose.test.yml up -d
+#   uv run pytest tests/
+#   docker compose -f docker-compose.test.yml down -v
+
+services:
+  postgres-test:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: rag_test
+      POSTGRES_PASSWORD: test_secret
+      POSTGRES_DB: ragdb_test
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag_test -d ragdb_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
+    tmpfs:
+      - /var/lib/postgresql/data

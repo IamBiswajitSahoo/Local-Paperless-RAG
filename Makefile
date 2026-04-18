@@ -1,4 +1,4 @@
-.PHONY: push run-test reset-truenas
+.PHONY: push run-test test test-unit test-db-up test-db-down
 
 run-test:
 ifndef q
@@ -17,6 +17,18 @@ else
 endif
 	uv run python scripts/run_migrations.py
 	uv run python scripts/test_agent.py "$(q)"
+
+test: test-db-up
+	uv run pytest tests/ -v; ret=$$?; $(MAKE) test-db-down; exit $$ret
+
+test-unit:
+	uv run pytest tests/ -v --ignore=tests/test_index_tools.py
+
+test-db-up:
+	docker compose -f docker-compose.test.yml up -d --wait
+
+test-db-down:
+	docker compose -f docker-compose.test.yml down -v
 
 push:
 	docker compose build && \

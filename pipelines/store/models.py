@@ -22,8 +22,10 @@ class WikiIndex(Base):
     doc_type: Mapped[str | None] = mapped_column(Text)
     correspondent: Mapped[str | None] = mapped_column(Text)
     tags: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    entity: Mapped[str | None] = mapped_column(Text)
     raw_path: Mapped[str] = mapped_column(Text, nullable=False)
     wiki_path: Mapped[str | None] = mapped_column(Text)
+    page_count: Mapped[int | None] = mapped_column(Integer)
     paperless_modified: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     indexed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)

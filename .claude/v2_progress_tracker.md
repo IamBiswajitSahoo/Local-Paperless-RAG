@@ -121,13 +121,17 @@ Domain-specific frontmatter operations for context-window conservation.
 
 Postgres `wiki_index` operations, wrapping `store.document_store`.
 
-- [ ] `SearchIndex(query?, paperless_id?)` → `list[{paperless_id, slug, title, correspondent, tags, doc_type, entity, wiki_path, score}]`
+- [x] `SearchIndex(query?, paperless_id?)` → `list[{paperless_id, slug, title, correspondent, tags, doc_type, entity, wiki_path, score}]`
   - Query mode: ILIKE weighted search (title 3x, correspondent 2x, tags 1x)
   - ID mode: exact lookup by `paperless_id`, returns single result or null
-- [ ] `UpsertIndex(paperless_id, slug, title, correspondent, tags, doc_type, entity, wiki_path, raw_path, page_count)` → `{success: bool, action: "insert"|"update"}`
-- [ ] Wire up `async_session` from `store.db`
-- [ ] Unit tests with test DB
-- [ ] **Commit:** `feat(v2): index tools — SearchIndex, UpsertIndex`
+- [x] `UpsertIndex(paperless_id, slug, title, correspondent, tags, doc_type, entity, wiki_path, raw_path, page_count)` → `{success: bool, action: "insert"|"update"}`
+- [x] `DeleteIndex(paperless_id)` → `{success: bool, found: bool}`
+- [x] Added `entity` and `page_count` columns to `WikiIndex` model + migration
+- [x] Added `delete_by_paperless_id` method to `DocumentStore`
+- [x] Wire up `async_session` from `store.db`
+- [x] Test DB infra: `docker-compose.test.yml` (Postgres on port 5433), DB fixtures in conftest
+- [x] Unit tests with test DB — 18 tests
+- [ ] **Commit:** `feat(v2): index tools — SearchIndex, UpsertIndex, DeleteIndex`
 
 ### Phase 5D — Paperless Tools (`paperless_tools.py`)
 

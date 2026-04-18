@@ -6,8 +6,10 @@ CREATE TABLE IF NOT EXISTS wiki_index (
     doc_type             TEXT,
     correspondent        TEXT,
     tags                 TEXT[],
+    entity               TEXT,
     raw_path             TEXT NOT NULL,
     wiki_path            TEXT,
+    page_count           INT,
     paperless_modified   TIMESTAMPTZ,
     indexed_at           TIMESTAMPTZ DEFAULT NOW()
 );

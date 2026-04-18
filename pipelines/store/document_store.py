@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import case, cast, func, select
+from sqlalchemy import case, cast, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.types import Text as TextType
@@ -22,10 +22,19 @@ class DocumentStore:
         doc_type: str | None = None,
         correspondent: str | None = None,
         tags: list[str] | None = None,
+        entity: str | None = None,
         wiki_path: str | None = None,
+        page_count: int | None = None,
         paperless_modified: datetime | None = None,
-    ) -> None:
-        """Insert or update a wiki_index row for an ingested document."""
+    ) -> str:
+        """Insert or update a wiki_index row for an ingested document.
+
+        Returns 'insert' if a new row was created, 'update' if an existing
+        row was updated.
+        """
+        existing = await self.get_by_paperless_id(paperless_id)
+        action = "update" if existing else "insert"
+
         stmt = pg_insert(WikiIndex.__table__).values(
             paperless_id=paperless_id,
             slug=slug,
@@ -34,7 +43,9 @@ class DocumentStore:
             doc_type=doc_type,
             correspondent=correspondent,
             tags=tags,
+            entity=entity,
             wiki_path=wiki_path,
+            page_count=page_count,
             paperless_modified=paperless_modified,
             indexed_at=datetime.now(UTC),
         )
@@ -47,13 +58,16 @@ class DocumentStore:
                 "doc_type": stmt.excluded.doc_type,
                 "correspondent": stmt.excluded.correspondent,
                 "tags": stmt.excluded.tags,
+                "entity": stmt.excluded.entity,
                 "wiki_path": stmt.excluded.wiki_path,
+                "page_count": stmt.excluded.page_count,
                 "paperless_modified": stmt.excluded.paperless_modified,
                 "indexed_at": datetime.now(UTC),
             },
         )
         await self.session.execute(stmt)
         await self.session.commit()
+        return action
 
     async def search_index(
         self, keywords: list[str], limit: int = 10
@@ -100,3 +114,14 @@ class DocumentStore:
             select(WikiIndex).where(WikiIndex.paperless_id == paperless_id)
         )
         return result.scalar_one_or_none()
+
+    async def delete_by_paperless_id(self, paperless_id: int) -> bool:
+        """Delete a wiki_index row by paperless_id.
+
+        Returns True if a row was deleted, False if no matching row existed.
+        """
+        result = await self.session.execute(
+            delete(WikiIndex).where(WikiIndex.paperless_id == paperless_id)
+        )
+        await self.session.commit()
+        return result.rowcount > 0
