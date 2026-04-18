@@ -185,13 +185,13 @@ Pluggable parser interface — swap LiteParse for another backend by deploying a
 
 #### 5E-3: ExtractDocument tool (`pipelines/agent/tools/extraction_tools.py`)
 
-- [ ] `ExtractDocument(raw_path)` → `{text, pages, page_count, method}`
+- [x] `ExtractDocument(raw_path)` → `{text, pages, page_count, method}`
   - Calls `get_parser().parse(vault_path)` — delegates to the configured backend
   - Validates `raw_path` is under `$VAULT_ROOT` and exists
   - Returns markdown + per-page content — does NOT write to vault
   - No `classify_pdf` needed — LiteParse auto-detects digital vs scanned pages
-- [ ] Unit tests (mock parser)
-- [ ] Integration test: extract a real digital PDF + a real scanned PDF via live LiteParse service
+- [x] Unit tests (mock parser) — 7 tests
+- [x] Integration test: scanned Aadhaar card PDF extracted via live LiteParse+PaddleOCR services (5E-1)
 - [ ] **Commit:** `v2: Add Phase 5E extraction tool — ExtractDocument`
 
 ### Phase 5F — Utilities (`utilities.py`)

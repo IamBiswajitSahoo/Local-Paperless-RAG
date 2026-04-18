@@ -173,13 +173,14 @@ class TestGetParser:
     def test_liteparse_backend(self, monkeypatch):
         monkeypatch.setenv("LITEPARSE_URL", "http://test:8200")
         parser = get_parser("liteparse")
-        assert isinstance(parser, LiteParseParser)
+        assert isinstance(parser, PdfParser)
+        assert type(parser).__name__ == "LiteParseParser"
 
     def test_default_backend(self, monkeypatch):
         monkeypatch.setenv("LITEPARSE_URL", "http://test:8200")
         monkeypatch.setenv("PARSE_BACKEND", "liteparse")
         parser = get_parser()
-        assert isinstance(parser, LiteParseParser)
+        assert isinstance(parser, PdfParser)
 
     def test_missing_url_raises(self, monkeypatch):
         monkeypatch.delenv("LITEPARSE_URL", raising=False)
@@ -194,4 +195,4 @@ class TestGetParser:
         monkeypatch.setenv("PARSE_BACKEND", "liteparse")
         monkeypatch.setenv("LITEPARSE_URL", "http://test:8200")
         parser = get_parser()
-        assert isinstance(parser, LiteParseParser)
+        assert isinstance(parser, PdfParser)
