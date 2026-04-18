@@ -209,22 +209,29 @@ Shell, web, and tool discovery. Independent of other phases.
   - `register_tools_for_search()` populates registry from LangChain tool list
 - [x] Add `CRAWL4AI_URL` to `.env.example`
 - [x] Unit tests — 32 tests + 3 integration tests (live Crawl4AI)
-- [ ] **Commit:** `v2: Add Phase 5F utility tools — Bash, WebFetch, ToolSearch`
+- [x] **Commit:** `224decf` — v2: Add Phase 5F utility tools — Bash, WebFetch, ToolSearch
 
 ### Phase 5G — Tool Registration + Wiring
 
-Connect all tools to the LangGraph agent.
+Connect all tools to the LangGraph agent via eager/deferred split with CallTool proxy.
 
-- [ ] Update `tools/__init__.py` — export all 16 tools
-- [ ] Update `agent/graph.py` — bind tools to the agent node
-- [ ] Delete v1 tool code from `paperless_tools.py` (search_database, preview_document, _download_and_index)
-- [ ] Update `agent/prompts/decomposition.py` — tool descriptions in system prompt
-- [ ] Decide which tools are eager (always loaded) vs deferred (loaded via ToolSearch)
-  - Eager: SearchIndex, SearchPaperless, Read, ReadFrontmatter, Glob, Grep
-  - Deferred: DownloadPaperless, ExtractDocument, Write, WriteFrontmatter, Edit, Bash, WebFetch, WebSearch
+- [x] Update `tools/__init__.py` — export EAGER_TOOLS (8), DEFERRED_TOOLS (9), ALL_TOOLS (17)
+- [x] Update `agent/graph.py` — ToolNode uses only eager tools
+- [x] Update `agent/nodes/search_node.py` — bind eager tools, register all for ToolSearch + CallTool
+- [-] Delete v1 tool code from `paperless_tools.py` — v1 functions (search_database, preview_document) already absent; only v2 tools remain
+- [x] Update `agent/prompts/decomposition.py` — v2 system prompt with eager/deferred tool docs + ingest/query workflows
+- [x] Eager/deferred split implemented:
+  - Eager: SearchIndex, SearchPaperless, Read, ReadFrontmatter, Glob, Grep, ToolSearch, CallTool
+  - Deferred: DownloadPaperless, ExtractDocument, Write, WriteFrontmatter, Edit, UpsertIndex, DeleteIndex, Bash, WebFetch
+- [x] Added `CallTool` proxy tool to `utilities.py` — dispatches to deferred tools by name + JSON args
+- [x] Added `register_callable_tools()` to populate CallTool dispatch registry
+- [x] Fixed relative imports (`from ...` → absolute) in extraction_tools, paperless_tools, index_tools
+- [x] Updated test module loading for absolute import compatibility (test_extraction_tools, test_paperless_tools, test_index_tools)
+- [x] Unit tests — 7 new CallTool tests (162 total pass, 3 skipped)
+- [x] MAX_ITERATIONS raised from 8 to 12 (more tools = more steps for ingest workflow)
 - [ ] Smoke test: run full ingest workflow end-to-end via agent
 - [ ] Smoke test: run query workflow via agent
-- [ ] **Commit:** `feat(v2): wire 16 agent tools into LangGraph`
+- [ ] **Commit:** pending
 
 ---
 

@@ -1,11 +1,13 @@
-"""Phase 5F — Utility tools: Bash, WebFetch, ToolSearch.
+"""Phase 5F — Utility tools: Bash, WebFetch, ToolSearch, CallTool.
 
 Bash: sandboxed shell execution with command blocklist and timeout cap.
 WebFetch: HTTP fetch proxied through Crawl4AI for markdown conversion.
 ToolSearch: runtime tool discovery via name/keyword scoring.
+CallTool: proxy that dispatches to deferred tools by name.
 """
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -74,6 +76,18 @@ def register_tools_for_search(tools: list) -> None:
         else:
             entry["parameters"] = {}
         _tool_registry.append(entry)
+
+
+# ── CallTool configuration ──────────────────────────────────────
+
+_callable_registry: dict[str, object] = {}
+
+
+def register_callable_tools(tools: list) -> None:
+    """Populate the CallTool dispatch registry from LangChain tools."""
+    _callable_registry.clear()
+    for t in tools:
+        _callable_registry[t.name] = t
 
 
 def _score_tool(entry: dict, keywords: list[str]) -> int:
@@ -237,3 +251,40 @@ async def ToolSearch(query: str, limit: int = 5) -> dict:
     matches = [e for _, e in scored[:limit]]
 
     return {"tools": matches, "count": len(matches)}
+
+
+@tool
+async def CallTool(name: str, tool_args: str = "{}") -> dict:
+    """Invoke a deferred tool by name with JSON-encoded arguments.
+
+    Use ToolSearch first to discover a tool's schema, then call it
+    through this proxy. Only deferred tools are callable — eager tools
+    (SearchIndex, SearchPaperless, Read, ReadFrontmatter, Glob, Grep)
+    should be called directly.
+
+    Args:
+        name: Exact tool name (e.g. "DownloadPaperless", "ExtractDocument").
+        tool_args: JSON string of keyword arguments for the tool.
+
+    Returns:
+        The tool's return value (dict).
+    """
+    if not name.strip():
+        raise ValueError("name must not be empty")
+
+    tool_fn = _callable_registry.get(name)
+    if tool_fn is None:
+        available = sorted(_callable_registry.keys())
+        raise ValueError(
+            f"Unknown tool '{name}'. Available: {', '.join(available)}"
+        )
+
+    try:
+        parsed = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Invalid JSON in tool_args: {e}") from e
+
+    if not isinstance(parsed, dict):
+        raise ValueError("tool_args must be a JSON object (dict)")
+
+    return await tool_fn.ainvoke(parsed)

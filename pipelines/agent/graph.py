@@ -1,4 +1,4 @@
-"""LangGraph assembly — simple ReAct loop with 3 tools."""
+"""LangGraph assembly — ReAct loop with eager tools + CallTool proxy."""
 
 import logging
 
@@ -13,6 +13,10 @@ logger = logging.getLogger(__name__)
 
 def build_graph() -> StateGraph:
     """Assemble the 2-node ReAct graph.
+
+    The LLM only sees eager tools (8 tools including ToolSearch
+    and CallTool). Deferred tools are invoked via the CallTool
+    proxy, which dispatches internally.
 
     Graph topology:
         [entry] → agent_node ←→ tool_node
@@ -36,11 +40,6 @@ def build_graph() -> StateGraph:
 
 
 def compile_graph(checkpointer=None):
-    """Build and compile the graph.
-
-    Args:
-        checkpointer: Required for cross-turn context persistence.
-                      Use MemorySaver() for testing, PostgresSaver for production.
-    """
+    """Build and compile the graph."""
     graph = build_graph()
     return graph.compile(checkpointer=checkpointer)

@@ -13,7 +13,7 @@ import time
 
 from langchain_core.tools import tool
 
-from ...paperless.client import PaperlessClient
+from paperless.client import PaperlessClient
 from ._vault import get_vault_root, to_vault_relative
 
 logger = logging.getLogger(__name__)

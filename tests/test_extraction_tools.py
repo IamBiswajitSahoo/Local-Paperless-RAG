@@ -27,7 +27,8 @@ _load_module("pipelines.agent.tools._vault", _tools_dir / "_vault.py")
 _load_module("pipelines.agent.tools._state", _tools_dir / "_state.py")
 _protocol = _load_module("pipelines.extraction.protocol", _extraction_dir / "protocol.py")
 _load_module("pipelines.extraction.liteparse", _extraction_dir / "liteparse.py")
-_load_module("pipelines.extraction", _extraction_dir / "__init__.py")
+_extraction_pkg = _load_module("pipelines.extraction", _extraction_dir / "__init__.py")
+sys.modules["extraction"] = _extraction_pkg
 _et = _load_module(
     "pipelines.agent.tools.extraction_tools", _tools_dir / "extraction_tools.py"
 )

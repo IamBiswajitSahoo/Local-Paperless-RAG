@@ -10,8 +10,8 @@ from datetime import datetime
 
 from langchain_core.tools import tool
 
-from ...store.db import async_session
-from ...store.document_store import DocumentStore
+from store.db import async_session
+from store.document_store import DocumentStore
 
 
 # ── Helpers ────────────────────────────────────────────────────────

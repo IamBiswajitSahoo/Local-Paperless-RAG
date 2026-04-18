@@ -10,7 +10,7 @@ from pathlib import Path
 
 from langchain_core.tools import tool
 
-from ...extraction import get_parser
+from extraction import get_parser
 from ._vault import validate_vault_path
 
 logger = logging.getLogger(__name__)

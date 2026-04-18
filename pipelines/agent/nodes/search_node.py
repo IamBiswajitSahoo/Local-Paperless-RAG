@@ -1,28 +1,28 @@
-"""Agent node — invokes LLM with tools bound."""
+"""Agent node — invokes LLM with eager tools bound, deferred tools via CallTool."""
 
 import logging
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_ollama import ChatOllama
 
 from agent.llm import get_llm
 from agent.prompts.decomposition import AGENT_SYSTEM_PROMPT
 from agent.state import AgentState
-from agent.tools.paperless_tools import (
-    preview_document,
-    search_database,
-    search_paperless,
-)
+from agent.tools import ALL_TOOLS, DEFERRED_TOOLS, EAGER_TOOLS
+from agent.tools.utilities import register_callable_tools, register_tools_for_search
 
 logger = logging.getLogger(__name__)
 
-MAX_ITERATIONS = 8
+MAX_ITERATIONS = 12
 
-TOOLS = [search_database, search_paperless, preview_document]
+TOOLS = EAGER_TOOLS
+
+register_tools_for_search(ALL_TOOLS)
+register_callable_tools(DEFERRED_TOOLS)
 
 
 def get_agent_llm() -> ChatOllama:
-    """Create the LLM with tools bound and thinking enabled."""
+    """Create the LLM with eager tools bound and thinking enabled."""
     return get_llm(thinking=True).bind_tools(TOOLS)
 
 
@@ -47,7 +47,7 @@ async def agent_node(state: AgentState) -> dict:
         return {
             "messages": [
                 AIMessage(
-                    content="I was unable to complete the search. Please try rephrasing your question."
+                    content="I was unable to complete the request. Please try rephrasing your question."
                 )
             ],
         }

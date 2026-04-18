@@ -29,7 +29,9 @@ _ut = _load_module("pipelines.agent.tools.utilities", _tools_dir / "utilities.py
 Bash = _ut.Bash
 WebFetch = _ut.WebFetch
 ToolSearch = _ut.ToolSearch
+CallTool = _ut.CallTool
 register_tools_for_search = _ut.register_tools_for_search
+register_callable_tools = _ut.register_callable_tools
 
 
 # ── Fixtures ──────────────────────────────────────────────────────
@@ -346,6 +348,64 @@ class TestToolSearch:
         assert result["count"] == 0
         result = await ToolSearch.ainvoke({"query": "select:B"})
         assert result["count"] == 1
+
+
+# ── CallTool tests ─────────────────────────────────────────────────
+
+
+class TestCallTool:
+    @pytest.fixture(autouse=True)
+    def setup_callable_registry(self, vault_dir):
+        from langchain_core.tools import tool
+
+        @tool
+        async def FakeTool(x: int, y: int) -> dict:
+            """A fake tool for testing."""
+            return {"sum": x + y}
+
+        @tool
+        async def AnotherTool(msg: str) -> dict:
+            """Another fake tool."""
+            return {"echo": msg}
+
+        register_callable_tools([FakeTool, AnotherTool])
+        yield
+        register_callable_tools([])
+
+    @pytest.mark.asyncio
+    async def test_call_known_tool(self):
+        result = await CallTool.ainvoke({"name": "FakeTool", "tool_args": '{"x": 3, "y": 4}'})
+        assert result == {"sum": 7}
+
+    @pytest.mark.asyncio
+    async def test_call_with_string_arg(self):
+        result = await CallTool.ainvoke({"name": "AnotherTool", "tool_args": '{"msg": "hello"}'})
+        assert result == {"echo": "hello"}
+
+    @pytest.mark.asyncio
+    async def test_unknown_tool_raises(self):
+        with pytest.raises(Exception, match="Unknown tool 'NoSuchTool'"):
+            await CallTool.ainvoke({"name": "NoSuchTool", "tool_args": "{}"})
+
+    @pytest.mark.asyncio
+    async def test_empty_name_raises(self):
+        with pytest.raises(Exception, match="name must not be empty"):
+            await CallTool.ainvoke({"name": "", "tool_args": "{}"})
+
+    @pytest.mark.asyncio
+    async def test_invalid_json_raises(self):
+        with pytest.raises(Exception, match="Invalid JSON"):
+            await CallTool.ainvoke({"name": "FakeTool", "tool_args": "not json"})
+
+    @pytest.mark.asyncio
+    async def test_args_must_be_object(self):
+        with pytest.raises(Exception, match="args must be a JSON object"):
+            await CallTool.ainvoke({"name": "FakeTool", "tool_args": "[1,2,3]"})
+
+    @pytest.mark.asyncio
+    async def test_default_empty_args(self):
+        result = await CallTool.ainvoke({"name": "AnotherTool", "tool_args": '{"msg": "test"}'})
+        assert result == {"echo": "test"}
 
 
 # ── Integration tests (require live services) ────────────────────

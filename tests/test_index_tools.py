@@ -27,7 +27,16 @@ def _load_module(name: str, path: Path):
 
 
 _models = _load_module("pipelines.store.models", _store_dir / "models.py")
+_db = _load_module("pipelines.store.db", _store_dir / "db.py")
 _ds = _load_module("pipelines.store.document_store", _store_dir / "document_store.py")
+_store_pkg = type(sys)("store")
+_store_pkg.db = _db
+_store_pkg.models = _models
+_store_pkg.document_store = _ds
+sys.modules["store"] = _store_pkg
+sys.modules["store.db"] = _db
+sys.modules["store.models"] = _models
+sys.modules["store.document_store"] = _ds
 _it = _load_module("pipelines.agent.tools.index_tools", _tools_dir / "index_tools.py")
 
 DocumentStore = _ds.DocumentStore

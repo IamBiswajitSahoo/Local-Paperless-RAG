@@ -30,9 +30,15 @@ _state = _load_module("pipelines.agent.tools._state", _tools_dir / "_state.py")
 _paperless_models = _load_module(
     "pipelines.paperless.models", _paperless_dir / "models.py"
 )
-_paperless_client = _load_module(
+_paperless_client_mod = _load_module(
     "pipelines.paperless.client", _paperless_dir / "client.py"
 )
+_paperless_pkg = type(sys)("paperless")
+_paperless_pkg.client = _paperless_client_mod
+_paperless_pkg.models = _paperless_models
+sys.modules["paperless"] = _paperless_pkg
+sys.modules["paperless.client"] = _paperless_client_mod
+sys.modules["paperless.models"] = _paperless_models
 _pt = _load_module(
     "pipelines.agent.tools.paperless_tools", _tools_dir / "paperless_tools.py"
 )
