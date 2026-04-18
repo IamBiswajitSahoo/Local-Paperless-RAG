@@ -85,6 +85,8 @@ This is a **guide-along project** — Claude provides step-by-step guidance; the
 
 **Why.** The v1 `paperless_tools.py` bundles search, download, extract, and index into two megatools that import archived modules — it's fully broken. The v2 architecture needs 15 granular tools organized by domain, matching the vault workflows. Each tool does one thing: the agent composes them via ReAct steps (`SearchIndex → SearchPaperless → DownloadPaperless → ExtractDocument → Write → UpsertIndex`).
 
+**Implementation reference:** `docs/tool-patterns.md` — patterns extracted from Claude Code's TypeScript tools (path scoping, staleness guards, edit algorithm, grep modes, ToolSearch scoring, shared utilities). Read this before building any tool module.
+
 **Tool architecture.** All tools are LangGraph `@tool` functions in `pipelines/agent/tools/`, grouped into 6 modules:
 
 | Module | Tools | Purpose |

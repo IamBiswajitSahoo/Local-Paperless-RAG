@@ -88,18 +88,21 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 
 > All tools are `@tool`-decorated async functions in `pipelines/agent/tools/`.
 > Build order follows dependency: file → vault → index → paperless → extraction → utilities.
+> **Patterns reference:** `docs/tool-patterns.md` — path scoping, staleness guards, edit algorithm, grep modes, shared utilities.
 
 ### Phase 5A — File Tools (`file_tools.py`)
 
 Foundation tools for vault file I/O, scoped to `$VAULT_ROOT`.
 
-- [ ] `Read(file_path, offset?, limit?)` → `{content: str, line_count: int}`
-- [ ] `Write(file_path, content)` → `{success: bool, path: str}`
-- [ ] `Edit(file_path, old_string, new_string, replace_all?)` → `{success: bool}`
-- [ ] `Glob(pattern, path?)` → `list[str]` of matching paths
-- [ ] `Grep(pattern, path?, glob?, output_mode?)` → `list[{file, line, content}]`
-- [ ] All tools validate paths are under `$VAULT_ROOT` — reject escapes
-- [ ] Unit tests for each tool (happy path + path-escape rejection)
+- [x] `Read(file_path, offset?, limit?)` → `{content: str, line_count: int}`
+- [x] `Write(file_path, content)` → `{success: bool, path: str}`
+- [x] `Edit(file_path, old_string, new_string, replace_all?)` → `{success: bool}`
+- [x] `Glob(pattern, path?)` → `list[str]` of matching paths
+- [x] `Grep(pattern, path?, glob?, output_mode?)` → `list[{file, line, content}]`
+- [x] All tools validate paths are under `$VAULT_ROOT` — reject escapes
+- [x] Unit tests for each tool (happy path + path-escape rejection) — 45 tests
+- [x] Shared utilities: `_vault.py` (path scoping), `_state.py` (staleness), `_edit.py` (string replacement)
+- [x] Grep falls back to Python `re` when ripgrep is not installed
 - [ ] **Commit:** `feat(v2): file tools — Read, Write, Edit, Glob, Grep`
 
 ### Phase 5B — Vault Tools (`vault_tools.py`)

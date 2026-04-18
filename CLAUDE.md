@@ -24,6 +24,7 @@ Read these on demand — not everything is needed for every task.
 | Code conventions | `docs/code-conventions.md` |
 | Known bugs & patterns | `docs/known-bugs.md` |
 | PaddleOCR service contract | `docs/paddleocr-service.md` |
+| Tool implementation patterns | `docs/tool-patterns.md` |
 | LiteParse docs cache | `docs/liteparse/liteparse.md` |
 | Running locally / Docker | `.claude/run_instructions.md` |
 | PRD | `docs/PRD.md` |
