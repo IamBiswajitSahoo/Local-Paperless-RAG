@@ -137,15 +137,15 @@ Postgres `wiki_index` operations, wrapping `store.document_store`.
 
 Paperless-ngx API tools. Rewrite — salvage search logic from v1, drop download-and-index bundle.
 
-- [ ] `SearchPaperless(query, limit?)` → `list[{id, title, correspondent, tags, doc_type, created}]`
+- [x] `SearchPaperless(query, limit?)` → `list[{id, title, correspondent, tags, doc_type, created}]`
   - Thin wrapper over `PaperlessClient.search_documents`
   - Resolves tag/correspondent/doc_type IDs to names (reuse v1 metadata cache)
-- [ ] `DownloadPaperless(paperless_id, force?)` → `{raw_path, slug, title, correspondent, tags, created, paperless_modified, already_present}`
+- [x] `DownloadPaperless(paperless_id, force?)` → `{raw_path, slug, title, correspondent, tags, created, paperless_modified, already_present}`
   - Downloads PDF to `$VAULT_ROOT/raw/{id}-{slug}.pdf`
   - Idempotent: skips if file exists and `force=False`
   - Returns full metadata for downstream tools
-- [ ] Pydantic models: `PaperlessHit`, `DownloadResult` in `models.py`
-- [ ] Unit tests (mock PaperlessClient)
+- [-] Pydantic models: `PaperlessHit`, `DownloadResult` in `models.py` — tools return plain dicts (consistent with 5A–5C pattern)
+- [x] Unit tests (mock PaperlessClient) — 30 tests
 - [ ] **Commit:** `feat(v2): paperless tools — SearchPaperless, DownloadPaperless`
 
 ### Phase 5E — Extraction Tools (`extraction_tools.py`)
