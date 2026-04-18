@@ -166,21 +166,21 @@ Deploy LiteParse as a standalone FastAPI service, same pattern as `services/lite
 - [x] Test locally: parsed scanned Aadhaar card PDF (2 pages) with PaddleOCR backend — text extracted
 - [x] Add `LITEPARSE_URL` and `PARSE_BACKEND` to `.env` and `.env.example`
 - [x] Fix: added ISO 639-3 language aliases to `liteparse-paddleocr/server.py` (`eng→en`, `fra→fr`, etc.)
-- [ ] **Commit:** `v2: Add LiteParse service`
+- [x] **Commit:** `ab9c338` — v2: Add LiteParse service + fix PaddleOCR language aliases
 
 #### 5E-2: PdfParser protocol (`pipelines/extraction/`)
 
 Pluggable parser interface — swap LiteParse for another backend by deploying a new service and changing an env var.
 
-- [ ] `pipelines/extraction/protocol.py` — `PdfParser` Protocol with `async parse(pdf_path: Path) -> ParseResult`
+- [x] `pipelines/extraction/protocol.py` — `PdfParser` Protocol with `async parse(pdf_path: Path) -> ParseResult`
   - `ParseResult` dataclass: `text` (full markdown), `pages` (list of `PageResult`), `page_count`, `method` (backend name)
   - `PageResult` dataclass: `page_num`, `text`
-- [ ] `pipelines/extraction/liteparse.py` — `LiteParseParser` class implementing `PdfParser`
+- [x] `pipelines/extraction/liteparse.py` — `LiteParseParser` class implementing `PdfParser`
   - HTTP client: uploads PDF to `$LITEPARSE_URL/parse`, maps response to `ParseResult`
   - Constructor takes `service_url` (from env) and `timeout`
-- [ ] `pipelines/extraction/__init__.py` — `get_parser(backend?)` factory
+- [x] `pipelines/extraction/__init__.py` — `get_parser(backend?)` factory
   - Reads `PARSE_BACKEND` env var (default `"liteparse"`), returns configured `PdfParser`
-- [ ] Unit tests (mock HTTP responses)
+- [x] Unit tests (mock HTTP responses) — 13 tests
 - [ ] **Commit:** `v2: Add PdfParser protocol + LiteParseParser client`
 
 #### 5E-3: ExtractDocument tool (`pipelines/agent/tools/extraction_tools.py`)
