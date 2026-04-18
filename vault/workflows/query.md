@@ -9,16 +9,22 @@ Run these steps when answering a user question about their documents.
    - If no results → tell the user, suggest `search_paperless` to check
      for documents not yet ingested.
 
-2. Read the matched `wiki/documents/*.md` files.
-   - Start with the highest-ranked match.
-   - Read only what you need to answer the question.
+2. Read `wiki/index.md` and scan for entries matching the search results.
+   - Use the index summaries to decide which documents are relevant.
+   - This avoids loading full document bodies unnecessarily.
 
-3. Follow `related:` wikilinks ONE hop for additional context.
+3. For relevant documents, read frontmatter first (not the full file).
+   - The `summary` field tells you whether this document answers the question.
+   - Only read the full body if the frontmatter confirms relevance.
+   - For page-split documents, use the per-page summaries in `index.md`
+     to load only the pages you need — never load all pages at once.
+
+4. Follow entity backlinks ONE hop for additional context.
    - Read linked entity files (`wiki/entities/*.md`).
-   - Read linked document files if the entity backlinks are relevant.
+   - Check backlinked documents if the entity context is relevant.
    - Do NOT follow links beyond one hop.
 
-4. Answer the question.
+5. Answer the question.
    - Cite sources using `[[wikilinks]]`.
    - Never expose raw database rows, file paths, or internal IDs.
    - If the answer requires a document not yet ingested, say so and

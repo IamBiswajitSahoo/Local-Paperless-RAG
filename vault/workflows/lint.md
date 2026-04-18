@@ -1,33 +1,25 @@
 # Workflow: Lint
 
-Runs at the end of every ingest. Checks for contradictions between the
-newly ingested document and existing documents linked to the same entities.
+Check for contradictions or stale information between documents belonging
+to the same entity. Specific rules will be defined once the RAG pipeline
+is in use and real document patterns emerge.
 
 ## Steps
 
-1. For each entity in the new document's `related:` list:
-   - Read `wiki/entities/{entity-slug}.md`.
-   - Collect all document wikilinks from that entity file.
+1. **Identify scope** — determine which entity's documents to compare.
 
-2. Read each linked document's frontmatter and key facts:
-   - Addresses, ID numbers, dates, amounts, account numbers.
-   - Skip the document that was just ingested (already in context).
+2. **Load documents incrementally** — read frontmatter summaries first;
+   only load full bodies for documents that share overlapping facts.
+   Never load all related documents at once (context window constraint).
 
-3. Compare key facts across documents. Flag if you find:
-   - Address changed (old vs new).
-   - ID number expired or replaced.
-   - Invoice superseded by a newer one.
-   - Conflicting amounts or dates for the same item.
+3. **Compare key facts** — look for conflicts in fields like addresses,
+   ID numbers, dates, amounts, or account numbers across documents of
+   the same entity and document type.
 
-4. If contradictions found:
-   - Append to `wiki/log.md`:
-     `| {YYYY-MM-DD} | paperless:{id} | lint | {short description} |`
-   - Do NOT auto-edit the older document.
-   - Report the contradiction to the user in your response.
+4. **Report findings** — if contradictions found, append to `wiki/log.md`
+   and report to the user. Do NOT auto-edit any document.
 
-5. If no contradictions found, do nothing. No log entry needed.
+## Rules (TBD)
 
-## Scope
-
-Only compare facts that are clearly the same field (same entity, same
-document type). Do not flag differences between unrelated documents.
+Placeholder — linting rules will be added here as patterns emerge from
+real document ingestion and query usage.
