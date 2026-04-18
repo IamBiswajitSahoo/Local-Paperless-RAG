@@ -181,7 +181,7 @@ Pluggable parser interface — swap LiteParse for another backend by deploying a
 - [x] `pipelines/extraction/__init__.py` — `get_parser(backend?)` factory
   - Reads `PARSE_BACKEND` env var (default `"liteparse"`), returns configured `PdfParser`
 - [x] Unit tests (mock HTTP responses) — 13 tests
-- [ ] **Commit:** `v2: Add PdfParser protocol + LiteParseParser client`
+- [x] **Commit:** `17a72bd` — v2: Add PdfParser protocol + LiteParseParser client
 
 #### 5E-3: ExtractDocument tool (`pipelines/agent/tools/extraction_tools.py`)
 
@@ -192,7 +192,7 @@ Pluggable parser interface — swap LiteParse for another backend by deploying a
   - No `classify_pdf` needed — LiteParse auto-detects digital vs scanned pages
 - [x] Unit tests (mock parser) — 7 tests
 - [x] Integration test: scanned Aadhaar card PDF extracted via live LiteParse+PaddleOCR services (5E-1)
-- [ ] **Commit:** `v2: Add Phase 5E extraction tool — ExtractDocument`
+- [x] **Commit:** `dfe785a` — v2: Add Phase 5E extraction tool — ExtractDocument
 
 ### Phase 5F — Utilities (`utilities.py`)
 
