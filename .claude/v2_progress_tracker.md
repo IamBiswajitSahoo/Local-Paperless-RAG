@@ -146,7 +146,7 @@ Paperless-ngx API tools. Rewrite — salvage search logic from v1, drop download
   - Returns full metadata for downstream tools
 - [-] Pydantic models: `PaperlessHit`, `DownloadResult` in `models.py` — tools return plain dicts (consistent with 5A–5C pattern)
 - [x] Unit tests (mock PaperlessClient) — 30 tests
-- [ ] **Commit:** `feat(v2): paperless tools — SearchPaperless, DownloadPaperless`
+- [x] **Commit:** `929745f` — v2: Add Phase 5D paperless tools
 
 ### Phase 5E — Extraction Tools (`extraction_tools.py`)
 
