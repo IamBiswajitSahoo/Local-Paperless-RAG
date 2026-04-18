@@ -14,8 +14,7 @@ This is a **guide-along project** — Claude provides step-by-step guidance; the
 - [x] 2. Set up LiteParse documentation cache (lazy-load pattern for `docs/liteparse.md`)
 - [x] 3. Design the 3-layer vault structure (`raw/`, `wiki/`, schema config) with directory conventions and metadata frontmatter
 - [x] 4. Plan the revised extraction flow (classify → extract via LiteParse with local PaddleOCR service on TrueNAS)
-- [ ] 5. Refactor `search_paperless` and `download_paperless` to integrate with the new vault + PaddleOCR discovery
-- [ ] 6. Define the 5 core functions — signatures and responsibilities in the new architecture
+- [ ] 5. Agent tool implementation (supersedes original 5–6) — 16 tools across 6 modules (5A–5F)
 - [x] 7. Outline ingest/query/lint workflows that the schema config will govern
 - [x] 8. Map the database's new role (thin index only, no document content) and migration strategy
 
@@ -82,35 +81,31 @@ This is a **guide-along project** — Claude provides step-by-step guidance; the
 
 ---
 
-## 5. Refactor `search_paperless` and `download_paperless`
+## 5. Agent Tool Implementation (supersedes original phases 5–6)
 
-**Why.** Today `search_paperless` does three jobs — search, download, extract, index — and returns a giant string of page content. In the new world, those are separate tools with different side effects: search hits paperless, download writes to `raw/`, extract writes to `wiki/`. Separating them also gives the agent cleaner ReAct steps (search → pick → download → extract) instead of one megatool.
+**Why.** The v1 `paperless_tools.py` bundles search, download, extract, and index into two megatools that import archived modules — it's fully broken. The v2 architecture needs 15 granular tools organized by domain, matching the vault workflows. Each tool does one thing: the agent composes them via ReAct steps (`SearchIndex → SearchPaperless → DownloadPaperless → ExtractDocument → Write → UpsertIndex`).
 
-**Steps.**
-- Split `search_paperless` into two tools: `search_paperless(query)` → returns hits only (id, title, tags, created) as a compact list; `download_paperless(paperless_id)` → fetches bytes, writes to `$VAULT_ROOT/raw/{id}-{slug}.pdf`, returns `{raw_path, already_present: bool}`. No extraction inside download.
-- Add a third tool `extract_document(raw_path)` that runs the LiteParse flow from point 4 and writes to `wiki/documents/...`. This is the new verb the agent calls after download.
-- Update the index-check order: before calling `search_paperless`, the agent should call `search_index` (new thin DB lookup, point 8) to see if the doc is already in the wiki. If yes → skip straight to reading `wiki/documents/{slug}.md`.
-- **Decision point:** should `download_paperless` be idempotent (no-op if file exists) or always re-download? Idempotent by default, with a `force=True` param for when the paperless-side content has changed (detect via `modified` timestamp).
-- Keep `classify_pdf` as a pure byte-in / enum-out helper — same signature as today. It's called by `extract_document`, not exposed as an agent tool.
+**Tool architecture.** All tools are LangGraph `@tool` functions in `pipelines/agent/tools/`, grouped into 6 modules:
 
----
+| Module | Tools | Purpose |
+|--------|-------|---------|
+| `file_tools.py` | `Read`, `Write`, `Edit`, `Glob`, `Grep` | Generic vault file I/O, scoped to `$VAULT_ROOT` |
+| `vault_tools.py` | `ReadFrontmatter`, `WriteFrontmatter` | YAML frontmatter parsing/writing without touching body |
+| `index_tools.py` | `SearchIndex`, `UpsertIndex` | Postgres `wiki_index` thin presence index |
+| `paperless_tools.py` | `SearchPaperless`, `DownloadPaperless` | Paperless-ngx API (search hits, PDF download) |
+| `extraction_tools.py` | `ExtractDocument` | Classify + LiteParse/PaddleOCR extraction |
+| `utilities.py` | `Bash`, `WebFetch`, `ToolSearch` | Shell, HTTP fetch (Crawl4AI), tool discovery. `WebSearch` deferred |
 
-## 6. Define the 5 core functions — signatures and responsibilities
+**Key decisions:**
+- Tools return structured data (dicts/lists), not formatted strings
+- File tools are scoped to `$VAULT_ROOT` — no arbitrary filesystem access
+- `ExtractDocument` returns markdown in memory; writing to vault is a separate tool call
+- `classify_pdf` stays as an internal helper, not an agent tool
+- `DownloadPaperless` is idempotent by default (`force=True` to re-download)
+- `WebFetch` proxied through Crawl4AI on TrueNAS; `WebSearch` deferred (no workflow needs it)
+- New Pydantic models in `pipelines/agent/tools/models.py`: `ExtractResult`, `PageMeta`, `ImageRef`, `PaperlessHit`, `DownloadResult`
 
-**Why.** These 5 survive the rewrite; everything around them changes. Locking their signatures now makes the refactor a local edit rather than a cascading one — the agent-side contract stays stable while the internals swap from PyMuPDF/PaddleOCR-in-process to LiteParse + remote PaddleOCR.
-
-**Steps.** Write these contracts into `docs/core-functions.md` before touching code:
-
-| Function | Signature | Side effects | Notes |
-|---|---|---|---|
-| `search_paperless(query: str) -> list[PaperlessHit]` | pure — HTTP to paperless | none | returns metadata only; no content |
-| `download_paperless(paperless_id: int, force: bool=False) -> DownloadResult` | writes `$VAULT_ROOT/raw/{id}-{slug}.pdf` | idempotent unless `force` | |
-| `classify_pdf(pdf_bytes: bytes) -> tuple[DocType, dict[int, DocType]]` | pure | | same as today, keep as-is |
-| `extract_digital_pdf(pdf_bytes, image_dir: Path) -> ExtractResult` | writes images to `image_dir` | | wraps LiteParse digital mode + PyMuPDF image dump |
-| `extract_scanned_pdf(pdf_bytes, image_dir: Path) -> ExtractResult` | writes images, calls remote PaddleOCR | | wraps LiteParse with custom OCR hook pointing at `PADDLEOCR_URL` |
-
-- `ExtractResult` is a new Pydantic model: `{markdown: str, pages: list[PageMeta], images: list[ImageRef]}`. It replaces the old `ExtractedPage` list. No embeddings, no summaries — that's downstream.
-- **Decision point:** should `extract_*` return markdown in memory or write directly to `wiki/`? Return in memory. Writing to the vault is a separate concern (a `vault_writer` function) so extraction stays testable without a vault.
+**Implementation phases:** 5A (file) → 5B (vault) → 5C (index) → 5D (paperless) → 5E (extraction) → 5F (utilities) → 5G (wiring). See `v2_progress_tracker.md` for the detailed checklist.
 
 ---
 
