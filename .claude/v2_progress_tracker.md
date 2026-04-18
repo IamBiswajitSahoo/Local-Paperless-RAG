@@ -131,7 +131,7 @@ Postgres `wiki_index` operations, wrapping `store.document_store`.
 - [x] Wire up `async_session` from `store.db`
 - [x] Test DB infra: `docker-compose.test.yml` (Postgres on port 5433), DB fixtures in conftest
 - [x] Unit tests with test DB — 18 tests
-- [ ] **Commit:** `feat(v2): index tools — SearchIndex, UpsertIndex, DeleteIndex`
+- [x] **Commit:** `d82f59b` — v2: Add Phase 5C index tools
 
 ### Phase 5D — Paperless Tools (`paperless_tools.py`)
 
