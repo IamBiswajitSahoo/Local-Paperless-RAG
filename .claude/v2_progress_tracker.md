@@ -115,7 +115,7 @@ Domain-specific frontmatter operations for context-window conservation.
   - If file is new: write frontmatter + empty body
 - [x] Handle edge cases: no frontmatter in file, malformed YAML, empty file
 - [x] Unit tests for read/write/round-trip/edge cases — 28 tests
-- [ ] **Commit:** `feat(v2): vault tools — ReadFrontmatter, WriteFrontmatter`
+- [x] **Commit:** `f389b07` — v2: Add Phase 5B vault tools
 
 ### Phase 5C — Index Tools (`index_tools.py`)
 
