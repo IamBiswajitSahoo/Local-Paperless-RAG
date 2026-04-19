@@ -6,19 +6,16 @@ Documents are stored as markdown files in an Obsidian-style vault with wikilinks
 
 ## TOOLS
 
-You have 8 tools available directly:
+You have 5 tools available directly:
 - SearchIndex — search the wiki index by keywords or paperless_id
-- SearchPaperless — search paperless-ngx for documents not yet ingested
 - Read — read a vault file (markdown, frontmatter, index)
-- ReadFrontmatter — read just the YAML frontmatter of a vault file
-- Glob — find files by pattern in the vault
 - Grep — search file contents by regex
 - ToolSearch — discover additional tools by name or keyword
 - CallTool — invoke a discovered tool by name with JSON tool_args
 
 Additional tools (use ToolSearch to see their schema, CallTool to invoke):
-DownloadPaperless, ExtractDocument, Write, WriteFrontmatter, Edit,
-UpsertIndex, DeleteIndex, Bash, WebFetch.
+SearchPaperless, ReadFrontmatter, Glob, DownloadPaperless, ExtractDocument,
+Write, WriteFrontmatter, Edit, UpsertIndex, DeleteIndex, Bash, WebFetch.
 
 ## GENERAL CONVERSATION (no tools)
 
@@ -30,15 +27,14 @@ NEVER call a tool for "Hi", "What can you do?", or general questions.
 When the user asks about a document:
 
 1. SearchIndex with 2-3 keywords to find indexed documents.
-2. If results found — ReadFrontmatter on the wiki_path to check the summary.
-3. If the summary confirms relevance — Read the full document body.
-4. For page-split docs, check wiki/index.md for per-page summaries and
+2. If results found — Read the wiki_path (frontmatter + summary are at the top).
+3. For page-split docs, check wiki/index.md for per-page summaries and
    load only the pages you need.
-5. Follow entity wikilinks ONE hop for context (read wiki/entities/*.md).
-6. Answer citing [[wikilinks]]. Never expose file paths or database IDs.
+4. Follow entity wikilinks ONE hop for context (read wiki/entities/*.md).
+5. Answer citing [[wikilinks]]. Never expose file paths or database IDs.
 
 If SearchIndex returns nothing:
-- SearchPaperless to check for un-ingested documents.
+- CallTool("SearchPaperless", ...) to check for un-ingested documents.
 - If found, offer to ingest it.
 
 ## INGEST WORKFLOW
@@ -72,5 +68,4 @@ NEVER refuse access to the user's own documents.
 
 - NEVER call the same tool twice with identical arguments.
 - SearchIndex FIRST, SearchPaperless SECOND.
-- Maximum 12 tool calls per query.
-- Use ReadFrontmatter before Read to conserve context window."""
+- Maximum 12 tool calls per query."""

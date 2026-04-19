@@ -13,16 +13,16 @@ from .vault_tools import ReadFrontmatter, WriteFrontmatter
 
 EAGER_TOOLS = [
     SearchIndex,
-    SearchPaperless,
     Read,
-    ReadFrontmatter,
-    Glob,
     Grep,
     ToolSearch,
     CallTool,
 ]
 
 DEFERRED_TOOLS = [
+    SearchPaperless,
+    ReadFrontmatter,
+    Glob,
     DownloadPaperless,
     ExtractDocument,
     Write,
