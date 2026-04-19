@@ -14,7 +14,7 @@ WORKDIR /app
 
 # -- Python dependency layer (cached unless pyproject.toml changes) --
 COPY pyproject.toml uv.lock* ./
-RUN uv sync --frozen --no-dev
+RUN uv sync --no-dev
 
 # -- App layer --
 COPY server.py .

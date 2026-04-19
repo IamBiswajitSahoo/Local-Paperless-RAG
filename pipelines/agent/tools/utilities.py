@@ -254,17 +254,14 @@ async def ToolSearch(query: str, limit: int = 5) -> dict:
 
 
 @tool
-async def CallTool(name: str, tool_args: str = "{}") -> dict:
-    """Invoke a deferred tool by name with JSON-encoded arguments.
+async def CallTool(name: str, tool_args: dict = {}) -> dict:
+    """Invoke a deferred tool by name with arguments.
 
-    Use ToolSearch first to discover a tool's schema, then call it
-    through this proxy. Only deferred tools are callable — eager tools
-    (SearchIndex, SearchPaperless, Read, ReadFrontmatter, Glob, Grep)
-    should be called directly.
+    Use ToolSearch first to discover a tool's schema, then call it here.
 
     Args:
         name: Exact tool name (e.g. "DownloadPaperless", "ExtractDocument").
-        tool_args: JSON string of keyword arguments for the tool.
+        tool_args: Keyword arguments for the tool as a dict.
 
     Returns:
         The tool's return value (dict).
@@ -279,12 +276,13 @@ async def CallTool(name: str, tool_args: str = "{}") -> dict:
             f"Unknown tool '{name}'. Available: {', '.join(available)}"
         )
 
-    try:
-        parsed = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
-    except json.JSONDecodeError as e:
-        raise ValueError(f"Invalid JSON in tool_args: {e}") from e
+    if isinstance(tool_args, str):
+        try:
+            tool_args = json.loads(tool_args)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"Invalid JSON in tool_args: {e}") from e
 
-    if not isinstance(parsed, dict):
-        raise ValueError("tool_args must be a JSON object (dict)")
+    if not isinstance(tool_args, dict):
+        raise ValueError("tool_args must be a dict")
 
-    return await tool_fn.ainvoke(parsed)
+    return await tool_fn.ainvoke(tool_args)

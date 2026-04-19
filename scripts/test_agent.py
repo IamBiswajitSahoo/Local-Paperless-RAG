@@ -51,7 +51,7 @@ def _handle_event(event: dict) -> None:
 
     elif kind == "on_tool_end":
         output = event.get("data", {}).get("output", "")
-        print(f"   {GREEN}Result:{RESET} {str(output)[:300]}")
+        print(f"   {GREEN}Result:{RESET} {str(output)[:500]}")
 
 
 async def main(query: str) -> None:
@@ -64,7 +64,7 @@ async def main(query: str) -> None:
     checkpointer = MemorySaver()
     graph = compile_graph(checkpointer=checkpointer)
 
-    config = {"configurable": {"thread_id": "test-session"}}
+    config = {"configurable": {"thread_id": "test-session"}, "recursion_limit": 50}
 
     print(f"{BOLD}Query:{RESET} {query}\n")
     print("=" * 60)

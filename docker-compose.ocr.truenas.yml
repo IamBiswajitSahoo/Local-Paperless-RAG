@@ -1,0 +1,31 @@
+# docker-compose.ocr.truenas.yml
+# OCR services for TrueNAS — GPU-accelerated PaddleOCR + LiteParse
+# Deploy via Dockge alongside the main paperless-rag stack.
+#
+# Requires: NVIDIA Container Toolkit installed on TrueNAS
+# RTX 3060 (12GB) is sufficient for PaddleOCR models.
+
+services:
+  liteparse:
+    image: iambiswajit/liteparse:latest
+    ports:
+      - "8200:8200"
+    environment:
+      - PADDLEOCR_URL=http://liteparse-paddleocr:8829/ocr
+    depends_on:
+      liteparse-paddleocr:
+        condition: service_started
+    restart: unless-stopped
+
+  liteparse-paddleocr:
+    image: iambiswajit/liteparse-paddleocr:latest
+    ports:
+      - "8829:8829"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped

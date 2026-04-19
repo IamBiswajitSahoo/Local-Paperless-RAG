@@ -1,4 +1,4 @@
-"""Check what's in the database tables.
+"""Check what's in the wiki_index table.
 
 Usage: uv run python scripts/check_db.py
 """
@@ -13,35 +13,31 @@ load_dotenv()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pipelines"))
 
+from sqlalchemy import func, select
 from store.db import async_session
-from store.document_store import DocumentStore
+from store.models import WikiIndex
 
 
 async def main() -> None:
     async with async_session() as session:
-        store = DocumentStore(session)
+        count = await session.scalar(select(func.count()).select_from(WikiIndex))
+        print(f"wiki_index: {count} rows\n")
 
-        docs = await store.get_all_documents()
-        print(f"Documents: {len(docs)}")
-        for d in docs:
-            print(f"  {d.doc_id}: {d.title} ({d.page_count} pages)")
+        if count == 0:
+            print("(empty — no documents ingested yet)")
+            return
 
-        from sqlalchemy import text
-        result = await session.execute(text("SELECT COUNT(*) FROM sections"))
-        sec_count = result.scalar()
-        print(f"\nSections: {sec_count}")
+        rows = (await session.execute(
+            select(WikiIndex).order_by(WikiIndex.indexed_at.desc())
+        )).scalars().all()
 
-        result = await session.execute(text("SELECT DISTINCT doc_id FROM sections"))
-        sec_docs = [r[0] for r in result.fetchall()]
-        print(f"  doc_ids in sections: {sec_docs}")
-
-        result = await session.execute(text("SELECT COUNT(*) FROM pages"))
-        page_count = result.scalar()
-        print(f"\nPages: {page_count}")
-
-        result = await session.execute(text("SELECT DISTINCT doc_id FROM pages"))
-        page_docs = [r[0] for r in result.fetchall()]
-        print(f"  doc_ids in pages: {page_docs}")
+        for row in rows:
+            tags = ", ".join(row.tags) if row.tags else ""
+            print(f"  [{row.paperless_id}] {row.title}")
+            print(f"         type={row.doc_type}  correspondent={row.correspondent}")
+            print(f"         tags=[{tags}]")
+            print(f"         wiki={row.wiki_path}  pages={row.page_count}")
+            print()
 
 
 if __name__ == "__main__":

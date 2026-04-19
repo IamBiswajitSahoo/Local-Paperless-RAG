@@ -22,6 +22,15 @@ SERVICES = {
         "endpoint": "/api/",
         "headers": {"Authorization": f"Token {os.getenv('PAPERLESS_TOKEN', '')}"},
     },
+    "LiteParse": {
+        "url": os.getenv("LITEPARSE_URL", "http://localhost:8200"),
+        "endpoint": "/health",
+    },
+    "Crawl4AI": {
+        "url": os.getenv("CRAWL4AI_URL", "http://localhost:11235"),
+        "endpoint": "/health",
+        "optional": True,
+    },
     "Postgres": {
         "dsn": os.getenv("POSTGRES_DSN", "postgresql+asyncpg://rag:secret@localhost:5432/ragdb"),
     },
@@ -31,6 +40,7 @@ SERVICES = {
 async def check_http(name: str, config: dict) -> bool:
     url = config["url"].rstrip("/") + config["endpoint"]
     headers = config.get("headers", {})
+    optional = config.get("optional", False)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(url, headers=headers)
@@ -38,16 +48,17 @@ async def check_http(name: str, config: dict) -> bool:
                 print(f"  [OK]   {name} — {url}")
                 return True
             else:
-                print(f"  [FAIL] {name} — {url} (HTTP {resp.status_code})")
-                return False
+                label = "WARN" if optional else "FAIL"
+                print(f"  [{label}] {name} — {url} (HTTP {resp.status_code})")
+                return optional
     except Exception as e:
-        print(f"  [FAIL] {name} — {url} ({e})")
-        return False
+        label = "WARN" if optional else "FAIL"
+        print(f"  [{label}] {name} — {url} ({e})")
+        return optional
 
 
 async def check_postgres(name: str, config: dict) -> bool:
     dsn = config["dsn"]
-    # Convert asyncpg DSN to raw postgres format for connection test
     raw_dsn = dsn.replace("postgresql+asyncpg://", "postgresql://")
     try:
         import asyncpg
@@ -62,28 +73,19 @@ async def check_postgres(name: str, config: dict) -> bool:
         return False
 
 
-async def check_ollama_models() -> None:
-    """Check that required models are available in Ollama."""
+async def check_ollama_model() -> None:
     url = os.getenv("OLLAMA_URL", "http://localhost:11434")
-    required_models = [
-        os.getenv("LLM_MODEL", "gpt-oss:20b"),
-        os.getenv("EMBED_MODEL", "nomic-embed-text"),
-    ]
-    vision_model = os.getenv("VISION_MODEL", "llava:13b")
-    if os.getenv("VISION_LLM_ENABLED", "true").lower() == "true":
-        required_models.append(vision_model)
-
+    model = os.getenv("LLM_MODEL", "gpt-oss:20b")
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(f"{url}/api/tags")
             resp.raise_for_status()
             available = {m["name"] for m in resp.json().get("models", [])}
 
-        for model in required_models:
-            if model in available:
-                print(f"  [OK]   Model: {model}")
-            else:
-                print(f"  [WARN] Model: {model} — not found (run: ollama pull {model})")
+        if model in available:
+            print(f"  [OK]   Model: {model}")
+        else:
+            print(f"  [WARN] Model: {model} — not found (run: ollama pull {model})")
     except Exception:
         print("  [SKIP] Could not check Ollama models")
 
@@ -100,7 +102,7 @@ async def main() -> None:
         results.append(ok)
 
     print()
-    await check_ollama_models()
+    await check_ollama_model()
 
     print()
     if all(results):

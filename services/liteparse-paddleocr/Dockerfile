@@ -9,7 +9,7 @@ WORKDIR /app
 
 # -- Dependency layer (cached unless pyproject.toml or uv.lock change) --
 COPY pyproject.toml uv.lock* ./
-RUN uv sync --frozen --no-dev
+RUN uv sync --no-dev
 
 # -- Override CPU paddlepaddle with GPU variant for CUDA 12.6 --
 RUN uv pip install paddlepaddle-gpu \

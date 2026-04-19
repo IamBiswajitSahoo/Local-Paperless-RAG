@@ -1,0 +1,14 @@
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.git
+.claude
+docs
+vault
+services
+scripts
+*.md
+.env
+.env.example
+docker-compose*.yml

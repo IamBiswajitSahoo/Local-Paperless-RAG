@@ -1,6 +1,6 @@
 # docker-compose.yml
-# Deploys ONLY the new services: pipelines + postgres
-# Open WebUI, Ollama, and Paperless-ngx are already running on TrueNAS
+# Local dev stack: pipelines + postgres
+# Ollama, Paperless-ngx, LiteParse, and PaddleOCR run on TrueNAS
 
 services:
   pipelines:
@@ -13,6 +13,7 @@ services:
     env_file: .env
     environment:
       - PIPELINES_API_KEY=<your-api-key>
+      - POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
     depends_on:
       postgres:
         condition: service_healthy

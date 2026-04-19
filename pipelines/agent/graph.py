@@ -23,7 +23,7 @@ def build_graph() -> StateGraph:
                        ↓
                       END (when LLM responds without tool calls)
     """
-    tool_node = ToolNode(TOOLS)
+    tool_node = ToolNode(TOOLS, handle_tool_errors=True)
 
     graph = StateGraph(AgentState)
     graph.add_node("agent_node", agent_node)

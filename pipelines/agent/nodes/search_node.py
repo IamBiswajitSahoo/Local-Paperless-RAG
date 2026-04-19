@@ -13,7 +13,7 @@ from agent.tools.utilities import register_callable_tools, register_tools_for_se
 
 logger = logging.getLogger(__name__)
 
-MAX_ITERATIONS = 12
+MAX_ITERATIONS = 20
 
 TOOLS = EAGER_TOOLS
 
