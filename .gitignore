@@ -17,7 +17,11 @@ wheels/
 .claude/settings.local.json
 .claude/projects/
 
-# Vault — track structure and workflows, ignore binary test files
+# Vault — track structure and workflows, ignore user data and binaries
 vault/**/*.pdf
 vault/**/*.doc
 vault/**/*.docx
+vault/wiki/documents/
+vault/wiki/entities/
+vault/wiki/log.md
+vault/wiki/index.md
