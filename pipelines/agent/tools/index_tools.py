@@ -6,12 +6,17 @@ agent check whether a document has been ingested, register new entries,
 and remove documents from the index.
 """
 
+import logging
 from datetime import datetime
 
 from langchain_core.tools import tool
 
 from store.db import async_session
 from store.document_store import DocumentStore
+
+from ._vault import append_vault_log
+
+logger = logging.getLogger(__name__)
 
 
 # ── Helpers ────────────────────────────────────────────────────────
@@ -134,6 +139,16 @@ async def UpsertIndex(
             page_count=page_count,
             paperless_modified=modified_dt,
         )
+
+    try:
+        append_vault_log(
+            paperless_id=paperless_id,
+            operation="ingest" if action == "insert" else "update",
+            slug=slug,
+            page_count=page_count or 0,
+        )
+    except Exception:
+        logger.exception("Failed to append vault log for paperless_id=%d", paperless_id)
 
     return {"success": True, "action": action}
 

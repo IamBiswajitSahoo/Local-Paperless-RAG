@@ -7,8 +7,9 @@ Deferred tools are discoverable via ToolSearch and invocable via CallTool.
 from .extraction_tools import ExtractDocument
 from .file_tools import Edit, Glob, Grep, Read, Write
 from .index_tools import DeleteIndex, SearchIndex, UpsertIndex
+from .ingest_tools import IngestDocument
 from .paperless_tools import DownloadPaperless, SearchPaperless
-from .utilities import Bash, CallTool, ToolSearch, WebFetch
+from .utilities import AskUser, Bash, CallTool, ToolSearch, WebFetch
 from .vault_tools import ReadFrontmatter, WriteFrontmatter
 
 EAGER_TOOLS = [
@@ -17,6 +18,7 @@ EAGER_TOOLS = [
     Grep,
     ToolSearch,
     CallTool,
+    AskUser,
 ]
 
 DEFERRED_TOOLS = [
@@ -25,6 +27,7 @@ DEFERRED_TOOLS = [
     Glob,
     DownloadPaperless,
     ExtractDocument,
+    IngestDocument,
     Write,
     WriteFrontmatter,
     Edit,

@@ -57,6 +57,7 @@ def _handle_event(event: dict) -> None:
 async def main(query: str) -> None:
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
     from langgraph.checkpoint.memory import MemorySaver
+    from langgraph.types import Command
 
     from agent.graph import compile_graph
     from agent.prompts.decomposition import AGENT_SYSTEM_PROMPT
@@ -78,6 +79,28 @@ async def main(query: str) -> None:
 
     async for event in graph.astream_events(graph_input, config=config, version="v2"):
         _handle_event(event)
+
+    # Handle interrupts (AskUser tool)
+    while True:
+        state = await graph.aget_state(config)
+        if not state.next:
+            break
+
+        for task in state.tasks:
+            if hasattr(task, "interrupts") and task.interrupts:
+                payload = task.interrupts[0].value
+                print(f"\n{YELLOW}AGENT ASKS:{RESET} {payload['question']}")
+                if payload.get("options"):
+                    for i, opt in enumerate(payload["options"]):
+                        print(f"  {i + 1}. {opt}")
+                answer = input(f"\n{BOLD}Your answer:{RESET} ")
+                print("=" * 60)
+
+                async for event in graph.astream_events(
+                    Command(resume=answer), config=config, version="v2"
+                ):
+                    _handle_event(event)
+                break
 
     # Print final answer
     state = await graph.aget_state(config)

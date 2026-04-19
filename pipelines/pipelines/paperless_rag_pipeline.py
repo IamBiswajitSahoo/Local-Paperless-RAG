@@ -15,6 +15,7 @@ from typing import AsyncGenerator
 from zoneinfo import ZoneInfo
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langgraph.types import Command
 
 from agent.prompts.decomposition import AGENT_SYSTEM_PROMPT
 
@@ -77,8 +78,17 @@ class Pipeline:
         config = {"configurable": {"thread_id": chat_id}}
         chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
 
-        # Build messages for the graph
-        graph_input = self._build_graph_input(messages, config)
+        # Check for interrupted state from a previous turn
+        user_messages = [m for m in messages if m.get("role") == "user"]
+        latest_query = user_messages[-1]["content"] if user_messages else ""
+
+        state = await self.graph.aget_state(config)
+        is_interrupted = bool(state and state.next)
+
+        if is_interrupted:
+            graph_input = Command(resume=latest_query)
+        else:
+            graph_input = self._build_graph_input(messages, config)
 
         # Stream LLM tokens
         think_open = False
@@ -132,9 +142,28 @@ class Pipeline:
         if think_open:
             yield _sse_chunk("\n</think>\n\n", chunk_id)
 
+        # Check if graph was interrupted (AskUser tool)
+        state = await self.graph.aget_state(config)
+        if state.next:
+            for task in state.tasks:
+                if hasattr(task, "interrupts") and task.interrupts:
+                    payload = task.interrupts[0].value
+                    question = payload.get("question", "")
+                    options = payload.get("options")
+                    if think_open:
+                        yield _sse_chunk("\n</think>\n\n", chunk_id)
+                        think_open = False
+                    text = question
+                    if options:
+                        text += "\n\n" + "\n".join(
+                            f"{i + 1}. {o}" for i, o in enumerate(options)
+                        )
+                    yield _sse_chunk(text, chunk_id)
+                    answer_streamed = True
+                    break
+
         # Fallback: get answer from final state if nothing was streamed
         if not answer_streamed:
-            state = await self.graph.aget_state(config)
             msgs = state.values.get("messages", [])
             if msgs:
                 last = msgs[-1]

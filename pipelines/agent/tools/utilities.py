@@ -14,6 +14,7 @@ import re
 
 import httpx
 from langchain_core.tools import tool
+from langgraph.types import interrupt
 
 logger = logging.getLogger(__name__)
 
@@ -286,3 +287,23 @@ async def CallTool(name: str, tool_args: dict = {}) -> dict:
         raise ValueError("tool_args must be a dict")
 
     return await tool_fn.ainvoke(tool_args)
+
+
+@tool
+def AskUser(question: str, options: list[str] | None = None) -> str:
+    """Ask the user a clarifying question. Use when uncertain about entity,
+    document type, or correspondent during ingestion.
+
+    Args:
+        question: The question to ask the user.
+        options: Optional list of choices (e.g., existing entities or doc types).
+                 The user can pick one or type a free-text answer.
+
+    Returns:
+        The user's response as a string.
+    """
+    response = interrupt({
+        "question": question,
+        "options": options,
+    })
+    return response

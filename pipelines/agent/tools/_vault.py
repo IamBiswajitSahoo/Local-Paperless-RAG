@@ -1,7 +1,11 @@
 """Shared vault path utilities for all tool modules."""
 
+import logging
 import os
+from datetime import date
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
 def get_vault_root() -> Path:
@@ -28,3 +32,30 @@ def validate_vault_path(path: str) -> Path:
 def to_vault_relative(abs_path: Path) -> str:
     """Return a vault-relative POSIX string for display/storage."""
     return str(abs_path.relative_to(get_vault_root()))
+
+
+def append_vault_log(
+    paperless_id: int,
+    operation: str,
+    slug: str,
+    page_count: int,
+) -> None:
+    """Append an entry to wiki/log.md."""
+    vault = get_vault_root()
+    log_path = vault / "wiki" / "log.md"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if not log_path.exists():
+        log_path.write_text(
+            "| Date | Source | Operation | Details |\n"
+            "| --- | --- | --- | --- |\n",
+            encoding="utf-8",
+        )
+
+    line = (
+        f"| {date.today().isoformat()} | paperless:{paperless_id} "
+        f"| {operation} | {slug}, {page_count} pages |\n"
+    )
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(line)
+    logger.info("Vault log: %s %s (paperless:%d)", operation, slug, paperless_id)
