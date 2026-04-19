@@ -31,14 +31,25 @@ class StatusResponse(BaseModel):
 class PaddleOCRServer:
     def __init__(self) -> None:
         logger.info("Initializing PaddleOCR — device: %s", DEVICE)
-        self.ocr: PaddleOCR = PaddleOCR(
-            lang="en",
+        self.ocr: PaddleOCR | None = None
+        self.current_language: str = "en"
+        self._init_ocr("en")
+
+    def _init_ocr(self, language: str) -> None:
+        self.ocr = PaddleOCR(
+            lang=language,
             use_doc_orientation_classify=False,
             use_doc_unwarping=False,
             use_textline_orientation=True,
             device=DEVICE,
         )
-        self.current_language: str = "en"
+        self.current_language = language
+
+    def _free_gpu(self) -> None:
+        self.ocr = None
+        if USE_GPU:
+            paddle.device.cuda.empty_cache()
+            logger.info("Freed GPU memory after OCR")
 
     @staticmethod
     def normalize_language(language: str) -> str:
@@ -79,18 +90,10 @@ class PaddleOCRServer:
             language = self.normalize_language(language)
 
             try:
-                # Initialize OCR if needed or language changed
-                if self.current_language != language:
-                    logger.info("Switching language: %s → %s", self.current_language, language)
-                    # PaddleOCR 3.x parameters
-                    self.ocr = PaddleOCR(
-                        lang=language,
-                        use_doc_orientation_classify=False,
-                        use_doc_unwarping=False,
-                        use_textline_orientation=True,
-                        device=DEVICE,
-                    )
-                    self.current_language = language
+                if self.ocr is None or self.current_language != language:
+                    if self.current_language != language:
+                        logger.info("Switching language: %s → %s", self.current_language, language)
+                    self._init_ocr(language)
 
                 # Load image
 
@@ -167,6 +170,7 @@ class PaddleOCRServer:
                     )
 
             logger.info("OCR complete — %d text regions found", len(formatted))
+            self._free_gpu()
             return OcrResponse(results=formatted)
 
         @app.get("/health")

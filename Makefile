@@ -1,4 +1,6 @@
-.PHONY: push run-test test test-unit test-db-up test-db-down
+.PHONY: push run-test test test-unit test-db-up test-db-down \
+	build-ocr push-ocr build-liteparse push-liteparse build-paddleocr push-paddleocr \
+	build-services push-services
 
 run-test:
 ifndef q
@@ -34,3 +36,29 @@ push:
 	docker compose build && \
 	docker tag paperlessrag-pipelines iambiswajit/paperless-rag:latest && \
 	docker push iambiswajit/paperless-rag:latest
+
+# --- OCR Services ---
+
+REGISTRY := iambiswajit
+PLATFORM := linux/amd64
+
+build-paddleocr:
+	docker buildx build --platform $(PLATFORM) -t $(REGISTRY)/liteparse-paddleocr:latest services/liteparse-paddleocr/
+
+push-paddleocr:
+	docker buildx build --platform $(PLATFORM) -t $(REGISTRY)/liteparse-paddleocr:latest --push services/liteparse-paddleocr/
+
+build-liteparse:
+	docker buildx build --platform $(PLATFORM) -t $(REGISTRY)/liteparse:latest services/liteparse/
+
+push-liteparse:
+	docker buildx build --platform $(PLATFORM) -t $(REGISTRY)/liteparse:latest --push services/liteparse/
+
+build-ocr: build-paddleocr build-liteparse
+
+push-ocr: push-paddleocr push-liteparse
+
+build-services: build-ocr
+	docker compose build
+
+push-services: push-ocr push
