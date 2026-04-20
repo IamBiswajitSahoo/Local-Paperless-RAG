@@ -235,16 +235,70 @@ Connect all tools to the LangGraph agent via eager/deferred split with CallTool 
 
 ---
 
-## Phase 6 — End-to-end Validation
+## Phase 7 — Multi-Agent Routing (supersedes single ReAct loop)
+
+> Replaces the monolithic ReAct loop with a LangGraph supervisor + 3 specialized sub-agents.
+> Plan reference: `.claude/v2_plan.md` § 9.
+
+### Phase 7A — PreviewDocument Tool
+
+- [ ] Implement `PreviewDocument(doc_id, page_num?)` in `pipelines/agent/tools/paperless_tools.py`
+  - Returns `{url, markdown}` — markdown image tag using `context.get_preview_base_url()`
+  - Leverages existing `GET /preview/{doc_id}/{page_num}` endpoint in `main.py`
+- [ ] Unit tests for PreviewDocument (happy path, invalid doc_id, page_num bounds)
+- [ ] **Commit:** pending
+
+### Phase 7B — Prompt Split
+
+Split monolithic `decomposition.py` into 4 focused prompt files.
+
+- [ ] `pipelines/agent/prompts/supervisor.py` — intent classification, agent descriptions (semantic, not keyword-based)
+- [ ] `pipelines/agent/prompts/query.py` — read-only vault search + answer + preview
+- [ ] `pipelines/agent/prompts/ingest.py` — download → extract → ingest pipeline, mandatory completion
+- [ ] `pipelines/agent/prompts/general.py` — greetings, general chat, no tools
+- [ ] **Commit:** pending
+
+### Phase 7C — Per-Agent Tool Groups
+
+- [ ] Define in `tools/__init__.py`: `QUERY_EAGER_TOOLS`, `QUERY_DEFERRED_TOOLS`, `INGEST_EAGER_TOOLS`, `INGEST_DEFERRED_TOOLS`
+- [ ] Per-agent ToolSearch/CallTool registries (each agent discovers only its own deferred tools)
+- [ ] **Commit:** pending
+
+### Phase 7D — Supervisor Graph
+
+- [ ] Add `langgraph-supervisor` dependency to `pyproject.toml`
+- [ ] Rewrite `graph.py` — `create_supervisor` + `create_react_agent` for each sub-agent
+- [ ] Sub-agents compiled as **subgraph nodes** (not function nodes) for interrupt propagation
+- [ ] Max iterations: QueryAgent 10, IngestAgent 20, GeneralAgent 1
+- [ ] State output mode: `full_history`
+- [ ] Adjust or remove `search_node.py` if replaced by `create_react_agent` internals
+- [ ] **Commit:** pending
+
+### Phase 7E — Integration Testing
+
+- [ ] Test: greeting → GeneralAgent routes correctly
+- [ ] Test: vault query → QueryAgent routes correctly
+- [ ] Test: "ingest document X" → IngestAgent routes correctly
+- [ ] Test: query-then-ingest handoff (QueryAgent finds unindexed doc → user confirms → IngestAgent)
+- [ ] Test: AskUser interrupt propagates through subgraph and resumes in correct sub-agent
+- [ ] Test: large document ingestion completes full pipeline without skipping IngestDocument
+- [ ] Test: IngestAgent iteration exhaustion surfaces error to user, retry works with fresh budget
+- [ ] Test: PreviewDocument returns inline image markdown renderable in Open WebUI
+- [ ] **Commit:** pending
+
+---
+
+## Phase 8 — End-to-end Validation (renumbered from Phase 6)
 
 - [ ] Write `scripts/v2_smoke.py` that runs ingest on a known paperless_id via the agent
 - [ ] Run against a digital PDF — confirm `wiki/documents/*.md` + images + index entry
 - [ ] Run against a scanned PDF — confirm PaddleOCR was called, markdown has text
 - [ ] Run a query against an ingested doc — confirm frontmatter-first reading pattern
+- [ ] Run a preview request — confirm inline image renders in Open WebUI
 - [ ] Verify `wiki/index.md` has correct book-style numbered entries
 - [ ] Verify `wiki/log.md` has ingest log lines
 - [ ] Update `CLAUDE.md` **Current Status** section
-- [ ] **Commit:** `feat(v2): end-to-end ingest + query validated`
+- [ ] **Commit:** `feat(v2): end-to-end ingest + query + preview validated`
 
 ---
 
@@ -253,3 +307,4 @@ Connect all tools to the LangGraph agent via eager/deferred split with CallTool 
 - Entity extraction + `entities/*.md` auto-upsert with wikilinks
 - `lint` workflow implementation (rules TBD — see `vault/workflows/lint.md`)
 - Obsidian graph tuning, vault maintenance commands
+- Message summarization for long conversations (optimize `full_history` mode)
