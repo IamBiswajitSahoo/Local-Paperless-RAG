@@ -366,6 +366,14 @@ async def IngestDocument(
     except Exception:
         logger.exception("Failed to upsert wiki_index for paperless_id=%d", paperless_id)
 
+    # Step 5: Clean up raw PDF (re-downloadable from Paperless on demand)
+    try:
+        abs_path.unlink(missing_ok=True)
+        _extraction_cache.pop(raw_path, None)
+        logger.info("Cleaned up raw PDF: %s", raw_path)
+    except Exception:
+        logger.exception("Failed to clean up raw PDF: %s", raw_path)
+
     logger.info(
         "Ingested %s — %d files, wiki_path=%s",
         slug, files_written, wiki_path,

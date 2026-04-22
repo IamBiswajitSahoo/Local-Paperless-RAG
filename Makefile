@@ -39,15 +39,11 @@ test-db-up:
 test-db-down:
 	docker compose -f docker-compose.test.yml down -v
 
-push:
-	docker compose build && \
-	docker tag paperlessrag-pipelines iambiswajit/paperless-rag:latest && \
-	docker push iambiswajit/paperless-rag:latest
-
-# --- OCR Services ---
-
 REGISTRY := iambiswajit
 PLATFORM := linux/amd64
+
+push:
+	docker buildx build --platform $(PLATFORM) -t $(REGISTRY)/paperless-rag:latest -f pipelines/Dockerfile --push .
 
 build-paddleocr:
 	docker buildx build --platform $(PLATFORM) -t $(REGISTRY)/liteparse-paddleocr:latest services/liteparse-paddleocr/
@@ -66,6 +62,6 @@ build-ocr: build-paddleocr build-liteparse
 push-ocr: push-paddleocr push-liteparse
 
 build-services: build-ocr
-	docker compose build
+	docker buildx build --platform $(PLATFORM) -t $(REGISTRY)/paperless-rag:latest -f pipelines/Dockerfile .
 
 push-services: push-ocr push

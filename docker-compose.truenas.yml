@@ -12,14 +12,16 @@ services:
       - OLLAMA_URL=http://192.168.29.3:30068
       - PAPERLESS_URL=http://192.168.29.3:30070
       - PAPERLESS_TOKEN=<your-token>
+      - LITEPARSE_URL=http://192.168.29.3:8200
+      - CRAWL4AI_URL=http://192.168.29.3:11235
+      - PARSE_BACKEND=liteparse
       - POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
       - PIPELINES_URL=https://rag-pipeline.bsahoo.org
+      - VAULT_ROOT=/data/vault
       - LLM_MODEL=gpt-oss:20b
-      - VISION_MODEL=llava:13b
-      - EMBED_MODEL=nomic-embed-text
-      - OCR_DPI=200
-      - VISION_LLM_ENABLED=true
       - LLM_CONTEXT_FRACTION=0.4
+    volumes:
+      - /mnt/NAS_FastStorage_1TB/NAS_Apps_Data/LocalRAG/ingestion_data/vault:/data/vault
     depends_on:
       postgres:
         condition: service_healthy

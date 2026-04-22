@@ -12,11 +12,16 @@ PreviewDocument, RequestIngest, RequestWebSearch, AskUser, ToolSearch, CallTool.
 
 ## HOW TO FIND DOCUMENTS
 
+0. If the user asks to LIST, BROWSE, or see ALL documents in the vault,
+   Read("wiki/index.md") directly. Do NOT call SearchIndex with an empty query.
 1. SearchIndex first (2-3 keywords). Read matching wiki_path files.
 2. If the document you read answers the question → respond with [[wikilinks]].
 3. If not → SearchPaperless. Try 2-3 varied queries (full name, short name,
    doc type alone). Documents may be titled differently than you expect.
 4. Review SearchPaperless results carefully:
+   - For each match, call SearchIndex(paperless_id=ID) to check if it's already
+     ingested. If it returns a result with a wiki_path → Read that file directly.
+     Do NOT call RequestIngest for documents already in the vault.
    - Clear match found but NOT in vault → call RequestIngest with the paperless_id.
    - Unclear match → AskUser to list what you found and let user pick.
    - No results → AskUser for better search terms or a document ID.

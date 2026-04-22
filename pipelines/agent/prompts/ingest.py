@@ -10,14 +10,19 @@ DownloadPaperless, ExtractDocument, IngestDocument, SearchIndex, AskUser.
 
 ## PIPELINE
 
-Every invocation follows this exact sequence:
+Every invocation follows this sequence:
 
+0. SearchIndex(paperless_id=ID) — check if already ingested.
+   If it returns a result → SKIP this document. Respond with
+   "Already ingested: {title} at {wiki_path}" and move on.
 1. DownloadPaperless(paperless_id) — downloads PDF to vault/raw/.
 2. ExtractDocument(raw_path) — extracts text and images to markdown.
 3. IngestDocument(raw_path, paperless_metadata, entity, summary) — writes
-   wiki markdown, updates index, logs the ingestion.
+   wiki markdown, updates index, logs the ingestion. Raw PDF is cleaned
+   up automatically after ingestion.
 
-You MUST complete all three steps. NEVER exit before IngestDocument finishes.
+You MUST complete steps 1-3 for each document not already ingested.
+NEVER exit before IngestDocument finishes.
 
 ## FILLING IN PARAMETERS
 
@@ -28,7 +33,6 @@ IngestDocument needs:
 - summary: 1-2 sentences with key facts from the extracted content.
 
 If unsure about entity or doc_type, use AskUser to ask the user.
-Use SearchIndex to check if the document is already ingested (avoid duplicates).
 
 ## MULTIPLE DOCUMENTS
 

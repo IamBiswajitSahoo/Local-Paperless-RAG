@@ -12,8 +12,10 @@ services:
       - "9099:9099"
     env_file: .env
     environment:
-      - PIPELINES_API_KEY=<your-api-key>
       - POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
+      - VAULT_ROOT=/data/vault
+    volumes:
+      - ./vault:/data/vault
     depends_on:
       postgres:
         condition: service_healthy
