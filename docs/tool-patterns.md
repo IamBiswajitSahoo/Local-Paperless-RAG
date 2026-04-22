@@ -1,169 +1,99 @@
-# Tool Implementation Patterns — Reference for Phase 5
+# Tool Implementation Patterns
 
-Reference patterns extracted from Claude Code's TypeScript tool implementations (`claude-code-main/src/tools/`). Adapted for our Python/LangGraph `@tool` functions.
+Reference patterns for the `@tool` functions in `pipelines/agent/tools/`. Originally extracted from Claude Code's TypeScript tool implementations, adapted for Python/LangGraph.
 
 ## Source Tool Mapping
 
-| CC Tool Folder | Our Tool(s) | Phase | Key Takeaway |
-|---|---|---|---|
-| `FileReadTool/` | `Read` | 5A | offset/limit pagination, mtime tracking for staleness dedup |
-| `FileWriteTool/` | `Write` | 5A | staleness guard: reject write if file changed since last Read |
-| `FileEditTool/` | `Edit` | 5A | `findActualString` for fuzzy match, `replace_all` flag, patch generation |
-| `GlobTool/` | `Glob` | 5A | validate path is directory, truncate at 100 results |
-| `GrepTool/` | `Grep` | 5A | ripgrep with `--hidden --max-columns 500`, 3 output modes, head_limit pagination |
-| `BashTool/` | `Bash` | 5F | command blocklist, timeout cap, sandbox detection |
-| `WebFetchTool/` | `WebFetch` | 5F | URL validation, markdown conversion, content size cap |
-| `ToolSearchTool/` | `ToolSearch` | 5F | `select:Name` direct lookup + keyword scoring (name 10pt, hint 4pt, desc 2pt) |
+| CC Tool | Our Tool(s) | Status |
+|---------|-------------|--------|
+| `FileReadTool/` | `Read` | Implemented (`file_tools.py`) |
+| `FileWriteTool/` | `Write` | Implemented (`file_tools.py`) |
+| `FileEditTool/` | `Edit` | Implemented (`file_tools.py`) |
+| `GlobTool/` | `Glob` | Implemented (`file_tools.py`) |
+| `GrepTool/` | `Grep` | Implemented (`file_tools.py`) |
+| `BashTool/` | `Bash` | Implemented (`utilities.py`) |
+| `WebFetchTool/` | `WebFetch` | Implemented (`utilities.py`) |
+| `ToolSearchTool/` | `ToolSearch` | Implemented (`utilities.py`) |
 
 ## Architecture: 4 Layers (replicate 2, skip 2)
 
 CC tools have: Schema → Validation → Execution → UI Rendering.
 
 **Replicate:**
-1. **Schema** — CC uses Zod `z.strictObject()`. We use Pydantic `BaseModel` with `Field(description=...)`.
-2. **Execution** — CC's `call(input, context)` → `{data}`. We use `@tool` async functions returning Pydantic models or dicts.
+1. **Schema** — CC uses Zod. We use `@tool` with type annotations and `Field(description=...)`.
+2. **Execution** — CC's `call(input, context)` → `{data}`. We use `@tool` async functions returning dicts.
 
 **Simplify:**
-3. **Validation** — CC has `validateInput()` then `checkPermissions()` then `call()`. We collapse to a single `validate_vault_path()` check at the start of `call()` — no interactive permission UI needed.
+3. **Validation** — CC has `validateInput()` then `checkPermissions()` then `call()`. We collapse to a single `validate_vault_path()` check — no interactive permission UI needed.
 
 **Skip:**
 4. **UI Rendering** — CC has React JSX for terminal display. Agent sees text only; not needed.
 
-## Pattern 1: Path Scoping (all file tools)
+## Pattern 1: Path Scoping (all file tools) — Implemented
 
-CC scopes to `getCwd()`. We scope to `$VAULT_ROOT`:
+All file tools scope to `$VAULT_ROOT` via `tools/_vault.py`:
 
 ```python
-from pathlib import Path
-import os
-
 def validate_vault_path(path: str) -> Path:
-    vault = Path(os.environ["VAULT_ROOT"]).resolve()
+    vault = get_vault_root()
     resolved = (vault / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
     if not resolved.is_relative_to(vault):
         raise ValueError(f"Path escapes vault: {path}")
     return resolved
 ```
 
-Every file tool calls this first. Reject `../` escapes, symlink escapes, absolute paths outside vault.
+Rejects `../` escapes, symlink escapes, absolute paths outside vault.
 
-## Pattern 2: Staleness Guard (Edit, Write)
+## Pattern 2: Staleness Guard (Edit, Write) — Implemented
 
-CC tracks `readFileState: Map<path, {content, timestamp, offset, limit}>`. Before Edit/Write:
+Implemented in `tools/_state.py`. Before Edit/Write:
 1. Check file was previously Read (reject "file not read yet")
 2. Check mtime hasn't changed since Read (reject "file modified since read")
 3. After successful write, update the state with new mtime
 
-For us — simpler dict in tool context:
+## Pattern 3: Edit Algorithm (Edit tool) — Implemented
 
-```python
-read_state: dict[str, ReadStateEntry]  # path → {mtime, content_hash}
+Implemented in `tools/_edit.py`:
+- `replace_all=True` → replace all occurrences
+- `replace_all=False` → first occurrence only
+- Uniqueness check: if `old_string` matches >1 location and `replace_all=False`, reject with count
+- When deleting (new_string=""): strip trailing newline if appropriate
 
-@dataclass
-class ReadStateEntry:
-    mtime: float
-    content_hash: str | None = None
-```
+## Pattern 4: Read with Pagination
 
-FileEditTool also does a content comparison fallback when mtime changes but content is identical (Windows cloud sync edge case). We can skip this — Linux/macOS only.
-
-## Pattern 3: Edit Algorithm (FileEditTool/utils.ts)
-
-Core logic from `applyEditToFile()`:
-- `replace_all=True` → `content.replace(old, new)` for all occurrences
-- `replace_all=False` → `content.replace(old, new, 1)` (first occurrence only)
-- When deleting (new_string=""): if `old_string` doesn't end with `\n` but `old_string + '\n'` exists, strip the trailing newline too
-
-Validation from `findActualString()`:
-- Try exact match first
-- If no match, try with curly→straight quote normalization (skip for us — vault files are LLM-generated, no curly quotes)
-
-Uniqueness check: if `old_string` matches >1 location and `replace_all=False`, reject with count of matches.
-
-## Pattern 4: Read with Pagination (FileReadTool)
-
-CC's Read supports `offset` (1-based line number) and `limit` (line count). Key details:
+Read supports `offset` (0-based line number) and `limit` (line count):
 - Returns `{content, line_count, total_lines, start_line}`
-- Formats output with line numbers: `"1\tcontent of line 1\n2\tcontent of line 2"`
-- Dedup: if same file+range was read before and mtime unchanged, return stub "file unchanged"
-- Max file size check before reading (prevent OOM)
+- Formats output with line numbers
+- Max file size check before reading
 
-## Pattern 5: Grep Output Modes (GrepTool)
+## Pattern 5: Grep Output Modes
 
 Three modes matching ripgrep flags:
-- `files_with_matches` (default, `-l`) — list of file paths, sorted by mtime
-- `content` (`-n`) — matching lines with line numbers, context lines via `-A/-B/-C`
-- `count` (`-c`) — `filename:count` per file + total summary
+- `files_with_matches` (default) — list of file paths
+- `content` — matching lines with line numbers
+- `count` — `filename:count` per file + total
 
-All modes support `head_limit` (default 250) and `offset` for pagination. Apply limit *before* path relativization to avoid wasted work.
+Falls back to Python `re` when ripgrep is not installed.
 
-## Pattern 6: ToolSearch Deferred Loading (ToolSearchTool)
+## Pattern 6: ToolSearch Deferred Loading
 
 Two query modes:
 - `select:ToolA,ToolB` — direct name lookup, returns tool schemas
-- Keyword search — score each deferred tool:
-  - Tool name part match: 10 points
-  - `searchHint` match: 4 points  
-  - Description/prompt match: 2 points
-  - Return top N by score
+- Keyword search — score each tool: name match 10pts, description match 2pts
 
-For us: register all 15 tools, mark eager vs deferred per Phase 5G plan.
+Registry populated at graph build time via `register_tools_for_search(ALL_TOOLS)`.
 
-## Pattern 7: Bash Sandboxing (BashTool)
+## Pattern 7: Bash Sandboxing
 
-CC has extensive command analysis (AST parsing, blocklists, security checks). For our simpler case:
-- Blocklist: `rm -rf`, `mkfs`, `dd`, `shutdown`, `reboot`, etc.
-- Timeout cap: 120s max (CC default), configurable
+- Blocklist: `rm -rf`, `mkfs`, `dd`, `shutdown`, `reboot`, fork bombs, etc.
+- Timeout cap: 120s max, configurable per call
 - Working directory: set to `$VAULT_ROOT`
 - Capture stdout + stderr separately
 
-## What CC Does That We Skip
+## Shared Utility Modules
 
-| CC Pattern | Reason to Skip |
-|---|---|
-| UNC path security checks | macOS/Linux only |
-| LSP notifications on edit | No IDE integration |
-| File history / backup system | Git handles this |
-| React UI rendering | Agent sees text |
-| Permission rules / deny rules | Single-user local tool |
-| Analytics / telemetry | Not needed |
-| Quote de-sanitization | CC API-specific |
-| Image/PDF/notebook in Read | Our Read is vault-text only |
-| macOS screenshot path workaround | Not relevant |
-
-## Recommended Python Tool Structure
-
-```python
-# pipelines/agent/tools/file_tools.py
-
-from pydantic import BaseModel, Field
-from langchain_core.tools import tool
-
-class ReadInput(BaseModel):
-    file_path: str = Field(description="Path relative to vault root")
-    offset: int | None = Field(default=None, ge=0, description="Line number to start from (0-based)")
-    limit: int | None = Field(default=None, gt=0, description="Max lines to read")
-
-class ReadOutput(BaseModel):
-    content: str
-    line_count: int
-    total_lines: int
-    start_line: int
-
-@tool(args_schema=ReadInput)
-async def read(file_path: str, offset: int | None = None, limit: int | None = None) -> dict:
-    """Read a file from the vault. Returns content with line numbers."""
-    abs_path = validate_vault_path(file_path)
-    # ... read logic with offset/limit ...
-    # ... update read_state for staleness tracking ...
-    return ReadOutput(...).model_dump()
-```
-
-## Shared Utility Modules to Build
-
-| Module | Inspired By | Purpose |
-|---|---|---|
-| `tools/_vault.py` | CC `expandPath()` + `getCwd()` | `validate_vault_path()`, path resolution |
-| `tools/_state.py` | CC `readFileState` | `ReadState` dict for staleness tracking across tool calls |
-| `tools/_edit.py` | CC `FileEditTool/utils.ts` | `apply_edit()`, uniqueness check |
-| `tools/_search.py` | CC ripgrep wrapper | `run_ripgrep()` with default flags |
+| Module | Purpose |
+|--------|---------|
+| `tools/_vault.py` | `validate_vault_path()`, `get_vault_root()`, `append_vault_log()` |
+| `tools/_state.py` | `ReadState` dict for staleness tracking across tool calls |
+| `tools/_edit.py` | `apply_edit()`, uniqueness check |

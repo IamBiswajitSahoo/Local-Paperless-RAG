@@ -84,158 +84,61 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 
 ---
 
-## Phase 5 — Agent Tool Implementation (supersedes original phases 5–6)
+## Phase 5 — Agent Tool Implementation ✓
 
 > All tools are `@tool`-decorated async functions in `pipelines/agent/tools/`.
 > Build order follows dependency: file → vault → index → paperless → extraction → utilities.
 > **Patterns reference:** `docs/tool-patterns.md` — path scoping, staleness guards, edit algorithm, grep modes, shared utilities.
 
-### Phase 5A — File Tools (`file_tools.py`)
+### Phase 5A — File Tools (`file_tools.py`) ✓
 
-Foundation tools for vault file I/O, scoped to `$VAULT_ROOT`.
+- [x] `Read`, `Write`, `Edit`, `Glob`, `Grep` — all vault-scoped
+- [x] Shared utilities: `_vault.py`, `_state.py`, `_edit.py`
+- [x] 45 unit tests
+- [x] **Commit:** `c6356c7`
 
-- [x] `Read(file_path, offset?, limit?)` → `{content: str, line_count: int}`
-- [x] `Write(file_path, content)` → `{success: bool, path: str}`
-- [x] `Edit(file_path, old_string, new_string, replace_all?)` → `{success: bool}`
-- [x] `Glob(pattern, path?)` → `list[str]` of matching paths
-- [x] `Grep(pattern, path?, glob?, output_mode?)` → `list[{file, line, content}]`
-- [x] All tools validate paths are under `$VAULT_ROOT` — reject escapes
-- [x] Unit tests for each tool (happy path + path-escape rejection) — 45 tests
-- [x] Shared utilities: `_vault.py` (path scoping), `_state.py` (staleness), `_edit.py` (string replacement)
-- [x] Grep falls back to Python `re` when ripgrep is not installed
-- [x] **Commit:** `c6356c7` — v2: Add Phase 5A file tools
+### Phase 5B — Vault Tools (`vault_tools.py`) ✓
 
-### Phase 5B — Vault Tools (`vault_tools.py`)
+- [x] `ReadFrontmatter`, `WriteFrontmatter`
+- [x] 28 unit tests
+- [x] **Commit:** `f389b07`
 
-Domain-specific frontmatter operations for context-window conservation.
+### Phase 5C — Index Tools (`index_tools.py`) ✓
 
-- [x] `ReadFrontmatter(file_path)` → `dict` of YAML frontmatter keys
-- [x] `WriteFrontmatter(file_path, frontmatter)` → `{success: bool, path: str}`
-  - If file exists: replace frontmatter, preserve body
-  - If file is new: write frontmatter + empty body
-- [x] Handle edge cases: no frontmatter in file, malformed YAML, empty file
-- [x] Unit tests for read/write/round-trip/edge cases — 28 tests
-- [x] **Commit:** `f389b07` — v2: Add Phase 5B vault tools
+- [x] `SearchIndex`, `UpsertIndex`, `DeleteIndex`
+- [x] SearchIndex: DB-first with index.md fallback when DB returns no results
+- [x] 18 unit tests
+- [x] **Commit:** `d82f59b`
 
-### Phase 5C — Index Tools (`index_tools.py`)
+### Phase 5D — Paperless Tools (`paperless_tools.py`) ✓
 
-Postgres `wiki_index` operations, wrapping `store.document_store`.
+- [x] `SearchPaperless`, `DownloadPaperless`
+- [x] 30 unit tests
+- [x] **Commit:** `929745f`
 
-- [x] `SearchIndex(query?, paperless_id?)` → `list[{paperless_id, slug, title, correspondent, tags, doc_type, entity, wiki_path, score}]`
-  - Query mode: ILIKE weighted search (title 3x, correspondent 2x, tags 1x)
-  - ID mode: exact lookup by `paperless_id`, returns single result or null
-- [x] `UpsertIndex(paperless_id, slug, title, correspondent, tags, doc_type, entity, wiki_path, raw_path, page_count)` → `{success: bool, action: "insert"|"update"}`
-- [x] `DeleteIndex(paperless_id)` → `{success: bool, found: bool}`
-- [x] Added `entity` and `page_count` columns to `WikiIndex` model + migration
-- [x] Added `delete_by_paperless_id` method to `DocumentStore`
-- [x] Wire up `async_session` from `store.db`
-- [x] Test DB infra: `docker-compose.test.yml` (Postgres on port 5433), DB fixtures in conftest
-- [x] Unit tests with test DB — 18 tests
-- [x] **Commit:** `d82f59b` — v2: Add Phase 5C index tools
+### Phase 5E — Extraction Tools ✓
 
-### Phase 5D — Paperless Tools (`paperless_tools.py`)
+- [x] LiteParse service (`services/liteparse/`)
+- [x] PdfParser protocol (`pipelines/extraction/`)
+- [x] `ExtractDocument` tool
+- [x] **Commits:** `ab9c338`, `17a72bd`, `dfe785a`
 
-Paperless-ngx API tools. Rewrite — salvage search logic from v1, drop download-and-index bundle.
+### Phase 5F — Utilities (`utilities.py`) ✓
 
-- [x] `SearchPaperless(query, limit?)` → `list[{id, title, correspondent, tags, doc_type, created}]`
-  - Thin wrapper over `PaperlessClient.search_documents`
-  - Resolves tag/correspondent/doc_type IDs to names (reuse v1 metadata cache)
-- [x] `DownloadPaperless(paperless_id, force?)` → `{raw_path, slug, title, correspondent, tags, created, paperless_modified, already_present}`
-  - Downloads PDF to `$VAULT_ROOT/raw/{id}-{slug}.pdf`
-  - Idempotent: skips if file exists and `force=False`
-  - Returns full metadata for downstream tools
-- [-] Pydantic models: `PaperlessHit`, `DownloadResult` in `models.py` — tools return plain dicts (consistent with 5A–5C pattern)
-- [x] Unit tests (mock PaperlessClient) — 30 tests
-- [x] **Commit:** `929745f` — v2: Add Phase 5D paperless tools
+- [x] `Bash`, `WebFetch`, `ToolSearch`, `CallTool`, `AskUser`
+- [x] 32 unit tests + 3 integration tests
+- [x] **Commit:** `224decf`
 
-### Phase 5E — Extraction Tools
+### Phase 5G — Tool Registration + Wiring ✓
 
-LiteParse service + PdfParser protocol + ExtractDocument tool. Depends on 5A, 5D.
-
-#### 5E-1: LiteParse service (`services/liteparse/`)
-
-Deploy LiteParse as a standalone FastAPI service, same pattern as `services/liteparse-paddleocr/`.
-
-- [x] `services/liteparse/server.py` — FastAPI app wrapping `liteparse` Python package
-  - `POST /parse` — accepts multipart PDF, returns `{text, pages: [{page_num, text}], page_count, method}`
-  - `GET /health` — returns `{status, parse_backend, ocr_url}`
-  - Configures OCR via `PADDLEOCR_URL` env var → `parser.parse(..., ocr_server_url=...)`
-- [x] `services/liteparse/pyproject.toml` — deps: `liteparse`, `fastapi`, `uvicorn`, `python-multipart`
-- [x] `services/liteparse/Dockerfile` — Python base + Node.js 22 install + `npm i -g @llamaindex/liteparse`
-- [x] `services/liteparse/README.md` — build/run instructions, service contract
-- [x] Test locally: parsed scanned Aadhaar card PDF (2 pages) with PaddleOCR backend — text extracted
-- [x] Add `LITEPARSE_URL` and `PARSE_BACKEND` to `.env` and `.env.example`
-- [x] Fix: added ISO 639-3 language aliases to `liteparse-paddleocr/server.py` (`eng→en`, `fra→fr`, etc.)
-- [x] **Commit:** `ab9c338` — v2: Add LiteParse service + fix PaddleOCR language aliases
-
-#### 5E-2: PdfParser protocol (`pipelines/extraction/`)
-
-Pluggable parser interface — swap LiteParse for another backend by deploying a new service and changing an env var.
-
-- [x] `pipelines/extraction/protocol.py` — `PdfParser` Protocol with `async parse(pdf_path: Path) -> ParseResult`
-  - `ParseResult` dataclass: `text` (full markdown), `pages` (list of `PageResult`), `page_count`, `method` (backend name)
-  - `PageResult` dataclass: `page_num`, `text`
-- [x] `pipelines/extraction/liteparse.py` — `LiteParseParser` class implementing `PdfParser`
-  - HTTP client: uploads PDF to `$LITEPARSE_URL/parse`, maps response to `ParseResult`
-  - Constructor takes `service_url` (from env) and `timeout`
-- [x] `pipelines/extraction/__init__.py` — `get_parser(backend?)` factory
-  - Reads `PARSE_BACKEND` env var (default `"liteparse"`), returns configured `PdfParser`
-- [x] Unit tests (mock HTTP responses) — 13 tests
-- [x] **Commit:** `17a72bd` — v2: Add PdfParser protocol + LiteParseParser client
-
-#### 5E-3: ExtractDocument tool (`pipelines/agent/tools/extraction_tools.py`)
-
-- [x] `ExtractDocument(raw_path)` → `{text, pages, page_count, method}`
-  - Calls `get_parser().parse(vault_path)` — delegates to the configured backend
-  - Validates `raw_path` is under `$VAULT_ROOT` and exists
-  - Returns markdown + per-page content — does NOT write to vault
-  - No `classify_pdf` needed — LiteParse auto-detects digital vs scanned pages
-- [x] Unit tests (mock parser) — 7 tests
-- [x] Integration test: scanned Aadhaar card PDF extracted via live LiteParse+PaddleOCR services (5E-1)
-- [x] **Commit:** `dfe785a` — v2: Add Phase 5E extraction tool — ExtractDocument
-
-### Phase 5F — Utilities (`utilities.py`)
-
-Shell, web, and tool discovery. Independent of other phases.
-
-- [x] `Bash(command, timeout?)` → `{stdout, stderr, exit_code}`
-  - Sandboxed: disallow destructive commands, cap timeout at 120s
-- [x] `WebFetch(url)` → `{status, content, content_type}`
-  - Proxied through Crawl4AI on TrueNAS (`$CRAWL4AI_URL`)
-- [-] `WebSearch(query, limit?)` → deferred — no workflow needs it yet; revisit when a use case emerges (SearXNG or DuckDuckGo API)
-- [x] `ToolSearch(query)` → `list[{name, description, parameters}]`
-  - Returns matching tool definitions from the registered tool list
-  - Used for deferred tool loading — agent discovers tools at runtime
-  - `register_tools_for_search()` populates registry from LangChain tool list
-- [x] Add `CRAWL4AI_URL` to `.env.example`
-- [x] Unit tests — 32 tests + 3 integration tests (live Crawl4AI)
-- [x] **Commit:** `224decf` — v2: Add Phase 5F utility tools — Bash, WebFetch, ToolSearch
-
-### Phase 5G — Tool Registration + Wiring
-
-Connect all tools to the LangGraph agent via eager/deferred split with CallTool proxy.
-
-- [x] Update `tools/__init__.py` — export EAGER_TOOLS (8), DEFERRED_TOOLS (9), ALL_TOOLS (17)
-- [x] Update `agent/graph.py` — ToolNode uses only eager tools
-- [x] Update `agent/nodes/search_node.py` — bind eager tools, register all for ToolSearch + CallTool
-- [-] Delete v1 tool code from `paperless_tools.py` — v1 functions (search_database, preview_document) already absent; only v2 tools remain
-- [x] Update `agent/prompts/decomposition.py` — v2 system prompt with eager/deferred tool docs + ingest/query workflows
-- [x] Eager/deferred split implemented:
-  - Eager: SearchIndex, SearchPaperless, Read, ReadFrontmatter, Glob, Grep, ToolSearch, CallTool
-  - Deferred: DownloadPaperless, ExtractDocument, Write, WriteFrontmatter, Edit, UpsertIndex, DeleteIndex, Bash, WebFetch
-- [x] Added `CallTool` proxy tool to `utilities.py` — dispatches to deferred tools by name + JSON args
-- [x] Added `register_callable_tools()` to populate CallTool dispatch registry
-- [x] Fixed relative imports (`from ...` → absolute) in extraction_tools, paperless_tools, index_tools
-- [x] Updated test module loading for absolute import compatibility (test_extraction_tools, test_paperless_tools, test_index_tools)
-- [x] Unit tests — 7 new CallTool tests (162 total pass, 3 skipped)
-- [x] MAX_ITERATIONS raised from 8 to 12 (more tools = more steps for ingest workflow)
-- [ ] Smoke test: run full ingest workflow end-to-end via agent
-- [ ] Smoke test: run query workflow via agent
-- [ ] **Commit:** pending
+- [x] Per-node tool groups: `MAIN_TOOLS`, `MAIN_DEFERRED`, `INGEST_TOOLS`, `WEB_TOOLS`, `ALL_TOOLS`
+- [x] `CallTool` proxy + `register_callable_tools()`
+- [x] 162 total tests pass
+- [x] **Commit:** superseded by Phase 7 commits
 
 ---
 
-## Phase 7 — Tool-Driven Routing (supersedes single ReAct loop)
+## Phase 7 — Tool-Driven Routing ✓
 
 > Replaces the monolithic ReAct loop with conditional routing via tool-driven state flags + focused subgraphs.
 > No supervisor LLM call — the main agent's tool choices trigger graph transitions.
@@ -243,55 +146,50 @@ Connect all tools to the LangGraph agent via eager/deferred split with CallTool 
 
 ### Phase 7A — State & Routing Tools ✓
 
-- [x] Extend `AgentState` in `state.py` with `route_to: str`
-- [x] Create `pipelines/agent/tools/routing_tools.py` with `RequestIngest(paperless_id, reason)` and `RequestWebSearch(query, reason)`
-  - Thin intent-signal tools — return confirmation string to the LLM
-  - Graph's conditional edge detects their names in tool call history to route
-- [x] **Commit:** `4bd90f0` — v2: Tool-driven routing (Phase 7A–7D)
+- [x] `AgentState.route_to: str` field
+- [x] `RequestIngest(paperless_id, reason)` and `RequestWebSearch(query, reason)` routing tools
+- [x] **Commit:** `4bd90f0`
 
 ### Phase 7B — PreviewDocument Tool ✓
 
-- [x] Implement `PreviewDocument(doc_id, page_num?)` in `pipelines/agent/tools/paperless_tools.py`
-  - Returns `{url, markdown}` — markdown image tag using `context.get_preview_base_url()`
-  - Leverages existing `GET /preview/{doc_id}/{page_num}` endpoint in `main.py`
-- [ ] Unit tests for PreviewDocument (happy path, invalid doc_id, page_num bounds)
+- [x] `PreviewDocument(doc_id, page_num?)` → `{url, markdown}`
+- [ ] Unit tests for PreviewDocument
 - [x] **Commit:** `4bd90f0`
 
 ### Phase 7C — Prompt Split ✓
 
-Split monolithic `decomposition.py` into 3 focused prompt files.
-
-- [x] `pipelines/agent/prompts/main.py` — read-only vault search + answer + preview + routing tool instructions
-- [x] `pipelines/agent/prompts/ingest.py` — download → extract → ingest pipeline, mandatory completion
-- [x] `pipelines/agent/prompts/web.py` — external web search + summarization
+- [x] `prompts/main.py` — read-only vault search + routing + post-ingest continuation
+- [x] `prompts/ingest.py` — download → extract → ingest pipeline, ingestion-only (no answering)
+- [x] `prompts/web.py` — external web search + summarization
+- [x] Deleted `prompts/decomposition.py`
 - [x] **Commit:** `4bd90f0`
 
 ### Phase 7D — Per-Node Tool Groups ✓
 
-- [x] Define in `tools/__init__.py`: `MAIN_TOOLS`, `MAIN_DEFERRED`, `INGEST_TOOLS`, `WEB_TOOLS`
-- [x] `MAIN_TOOLS`: SearchIndex, Read, ReadFrontmatter, Grep, Glob, SearchPaperless, PreviewDocument, RequestIngest, RequestWebSearch, AskUser, ToolSearch, CallTool
-- [x] `INGEST_TOOLS`: DownloadPaperless, ExtractDocument, IngestDocument, SearchIndex, AskUser
-- [x] `WEB_TOOLS`: WebFetch, AskUser
-- [x] `ALL_TOOLS` computed as union of new groups
-- [x] Legacy `EAGER_TOOLS`/`DEFERRED_TOOLS` kept for backward compat until 7E
+- [x] `MAIN_TOOLS` (12), `MAIN_DEFERRED` (1), `INGEST_TOOLS` (5), `WEB_TOOLS` (2)
+- [x] Removed legacy `EAGER_TOOLS`/`DEFERRED_TOOLS`
 - [x] **Commit:** `4bd90f0`
 
-### Phase 7E — Graph Rewrite
+### Phase 7E — Graph Rewrite ✓
 
-- [ ] Rewrite `graph.py` — `create_react_agent` for main agent + ingest/web subgraphs
-- [ ] Conditional edge `route_after_main`: checks `route_to` → routes to ingest_subgraph, web_subgraph, or END
-- [ ] `clear_route` node after each subgraph resets `route_to` to `""` before returning to main agent
-- [ ] Subgraphs compiled as **subgraph nodes** for interrupt propagation
-- [ ] Max iterations: MainAgent 10, IngestSubgraph 20, WebSubgraph 5
-- [ ] Remove `search_node.py` (replaced by `create_react_agent`)
-- [ ] **Commit:** pending
+- [x] `graph.py` rewritten — manual main agent ReAct loop + `create_react_agent` subgraphs
+- [x] `after_main_tools` conditional edge: routes directly to subgraph when `route_to` is set
+- [x] `after_main_agent` conditional edge: tool calls → main_tools, else → END
+- [x] `clear_route` node resets `route_to` after subgraph completes
+- [x] Iteration counting scoped to main agent tools only (subgraph calls don't count)
+- [x] Deleted `nodes/search_node.py`
+- [x] Pipeline no longer injects system prompt (each node handles its own)
+- [x] SearchIndex: index.md fallback when DB is empty
+- [x] `scripts/rebuild_index.py` — repopulate DB from vault wiki frontmatter
+- [x] `make rebuild-index` Makefile target
+- [x] **Commit:** `586ca69`
 
 ### Phase 7F — Integration Testing
 
-- [ ] Test: greeting → direct response from MainAgent (no subgraph, no routing)
-- [ ] Test: vault query → MainAgent answers from vault
-- [ ] Test: "ingest document X" → RequestIngest → IngestSubgraph → MainAgent confirms
-- [ ] Test: query-not-in-vault → RequestIngest fallback → IngestSubgraph → MainAgent answers
+- [x] Test: greeting → direct response from MainAgent (no subgraph)
+- [x] Test: vault query → MainAgent answers from vault (index.md fallback works)
+- [x] Test: "ingest document X" → RequestIngest → IngestSubgraph → MainAgent reads and answers
+- [~] Test: multi-document ingest — works but LLM sometimes only requests one document
 - [ ] Test: AskUser interrupt propagates through subgraph and resumes correctly
 - [ ] Test: large document ingestion completes full pipeline without skipping IngestDocument
 - [ ] Test: PreviewDocument returns inline image markdown renderable in Open WebUI
@@ -299,7 +197,7 @@ Split monolithic `decomposition.py` into 3 focused prompt files.
 
 ---
 
-## Phase 8 — End-to-end Validation (renumbered from Phase 6)
+## Phase 8 — End-to-end Validation
 
 - [ ] Write `scripts/v2_smoke.py` that runs ingest on a known paperless_id via the agent
 - [ ] Run against a digital PDF — confirm `wiki/documents/*.md` + images + index entry
@@ -309,7 +207,7 @@ Split monolithic `decomposition.py` into 3 focused prompt files.
 - [ ] Verify `wiki/index.md` has correct book-style numbered entries
 - [ ] Verify `wiki/log.md` has ingest log lines
 - [ ] Update `CLAUDE.md` **Current Status** section
-- [ ] **Commit:** `feat(v2): end-to-end ingest + query + preview validated`
+- [ ] **Commit:** pending
 
 ---
 

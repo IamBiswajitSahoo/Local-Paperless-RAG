@@ -1,288 +1,198 @@
-# Run Instructions — Paperless RAG Pipeline
+# Run Instructions — Paperless RAG v2 Pipeline
 
 ## Prerequisites
 
-- **Docker** and **Docker Compose** installed on your TrueNAS server (or deployment target)
+- **Docker** and **Docker Compose** installed
 - The following services already running on TrueNAS:
-  - **Ollama** (default port `:11434`) with models: `gpt-oss:20b`, `llava:13b`, `nomic-embed-text`
-  - **Paperless-ngx** (default port `:8000`) with an API token configured
-  - **Open WebUI** (default port `:3000`) for the chat interface
+  - **Ollama** with model: `gpt-oss:20b` (or your configured `LLM_MODEL`)
+  - **Paperless-ngx** with an API token configured
+  - **Open WebUI** for the chat interface
+  - **LiteParse** + **PaddleOCR** for PDF extraction
+  - **Crawl4AI** for web fetching (optional, only needed for WebFetch tool)
 
 ---
 
 ## 1. Configure Environment Variables
 
-Copy the example env file and fill in your actual values:
-
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env`:
+Key variables:
 
 ```env
-# ── Existing services on TrueNAS ──────────────────────────────
-# Replace with your TrueNAS LAN IP. These are services already running
-# on your server — the pipeline connects to them over the network.
+# ── External services (TrueNAS LAN IP) ───────────────────────
+OLLAMA_URL=http://192.168.29.3:30068
+PAPERLESS_URL=http://192.168.29.3:30070
+PAPERLESS_TOKEN=<your-token>
+LITEPARSE_URL=http://192.168.29.3:8200
+CRAWL4AI_URL=http://192.168.29.3:11235
 
-OLLAMA_URL=http://192.168.29.3:30068       # Ollama API endpoint
-PAPERLESS_URL=http://192.168.29.3:8000     # Paperless-ngx API endpoint
-PAPERLESS_TOKEN=<your-paperless-api-token> # Paperless API token (Settings → API)
-
-# ── New services (internal docker-compose network) ─────────────
-# The pipeline and postgres containers communicate over Docker's internal
-# network. "postgres" is the service name defined in docker-compose.yml.
-# Do NOT change this to localhost — it must use the Docker service name.
-
+# ── Internal services (docker-compose network) ───────────────
 POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
 
-# ── Model configuration ───────────────────────────────────────
-# These must match model names available in your Ollama instance.
-# The pipeline auto-detects context window size from the model.
-
-LLM_MODEL=gpt-oss:20b          # Main reasoning model (search, routing, answers)
-VISION_MODEL=llava:13b          # Vision model for image/diagram descriptions
-EMBED_MODEL=nomic-embed-text    # Embedding model for vector search (768-dim)
-
-# ── Pipeline authentication ────────────────────────────────────
-# This key must match exactly what you configure in Open WebUI's
-# connection settings. It authenticates requests from Open WebUI
-# to the pipeline server.
-
+# ── Model + auth ─────────────────────────────────────────────
+LLM_MODEL=gpt-oss:20b
 PIPELINES_API_KEY=<your-api-key>
+PIPELINES_URL=https://rag-pipeline.bsahoo.org
 
-# ── Extraction tuning (optional, defaults are usually fine) ────
-
-OCR_DPI=200                 # DPI for scanned page rendering (higher = slower but sharper)
-SECTION_GROUP_SIZE=5        # Pages per section when TOC detection fails
-VISION_LLM_ENABLED=true    # Set to false to skip image descriptions (faster but less accurate)
-LLM_CONTEXT_FRACTION=0.4   # Fraction of model's max context to use (0.4 = 40%, safe default)
+# ── Vault ────────────────────────────────────────────────────
+VAULT_ROOT=./vault
+PARSE_BACKEND=liteparse
+LLM_CONTEXT_FRACTION=0.4
 ```
 
 ---
 
-## 2. Build and Start Services
+## 2. TrueNAS Deployment (production)
 
-From the repo root directory:
+Uses a pre-built image from Docker Hub. Deploy via Dockge or `docker compose`:
 
 ```bash
-# Build the pipeline image and start both services (postgres + pipelines)
-# The --build flag forces a fresh image build
+# On TrueNAS — uses docker-compose.truenas.yml
+docker compose -f docker-compose.truenas.yml up -d
+```
+
+To update after a new image push:
+
+```bash
+docker compose -f docker-compose.truenas.yml pull pipelines
+docker compose -f docker-compose.truenas.yml up -d
+```
+
+---
+
+## 3. Local Development
+
+### Quick test (Makefile)
+
+```bash
+# First run — spins up postgres, runs migrations, sends query
+make run-test q="hello" reset=1
+
+# Subsequent queries — reuses existing postgres
+make run-test q="Find my Aadhaar card"
+
+# Rebuild DB index from vault wiki files (after DB reset)
+make rebuild-index
+```
+
+### Full stack locally
+
+```bash
+# Option A: docker-compose (builds from source)
 docker compose up -d --build
+
+# Option B: just postgres + local Python
+docker run -d --name rag-postgres \
+  -e POSTGRES_USER=rag -e POSTGRES_PASSWORD=secret -e POSTGRES_DB=ragdb \
+  -p 5432:5432 pgvector/pgvector:pg16
+
+# Set in .env: POSTGRES_DSN=postgresql+asyncpg://rag:secret@localhost:5432/ragdb
+
+uv run python scripts/run_migrations.py
+uv run python scripts/rebuild_index.py          # populate DB from vault
+uv run python scripts/test_agent.py "hello"     # test agent directly
+
+# Or start the full FastAPI server
+uv run uvicorn main:app --host 0.0.0.0 --port 9099 --app-dir pipelines
 ```
 
-This starts two containers:
-- **postgres** — pgvector-enabled PostgreSQL on port `5432`. Stores documents, sections,
-  pages, embeddings, and LangGraph checkpoints for conversation persistence.
-- **pipelines** — FastAPI server on port `9099`. Runs the RAG agent and serves the
-  OpenAI-compatible API that Open WebUI connects to.
-
-The pipeline container will:
-1. Wait for postgres to be healthy (via healthcheck)
-2. Run database migrations automatically on startup
-3. Initialize the PostgresSaver checkpointer for conversation persistence
-4. Compile the LangGraph agent and start serving requests
+### Unit tests
 
 ```bash
-# Watch startup logs to verify everything initializes correctly
-docker compose logs -f pipelines
-```
-
-You should see:
-```
-INFO: Model gpt-oss:20b: max context 131072 tokens, effective 52428 tokens (40%)
-INFO: Paperless RAG pipeline started
-INFO: Pipeline server ready on port 9099
+make test          # all tests (spins up test postgres)
+make test-unit     # tests without DB (skips index_tools tests)
 ```
 
 ---
 
-## 3. Verify the Service
+## 4. Build and Push Docker Image
 
-### Health check
 ```bash
-curl http://<truenas-ip>:9099/health
-# Expected: {"status":"ok"}
-```
+# Build + push pipeline image to Docker Hub
+make push
 
-### Model discovery (what Open WebUI calls to find available models)
-```bash
-curl http://<truenas-ip>:9099/v1/models
-# Expected: {"data":[{"id":"paperless-rag","name":"Paperless RAG",...}]}
-```
-
-### Quick end-to-end test (streams a response via SSE)
-```bash
-curl -N -X POST http://<truenas-ip>:9099/v1/chat/completions \
-  -H "Authorization: Bearer <your-api-key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "paperless-rag",
-    "messages": [{"role": "user", "content": "hello"}],
-    "stream": true,
-    "chat_id": "test-1"
-  }'
-# Expected: SSE stream with a greeting response (routed to general_chat)
-```
-
-### Test a document query
-```bash
-curl -N -X POST http://<truenas-ip>:9099/v1/chat/completions \
-  -H "Authorization: Bearer <your-api-key>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "paperless-rag",
-    "messages": [{"role": "user", "content": "Find my MSI PSU invoice"}],
-    "stream": true,
-    "chat_id": "test-2"
-  }'
-# Expected: SSE stream showing search → routing → section navigation → answer
+# Build + push all services (pipeline + OCR services)
+make push-services
 ```
 
 ---
 
-## 4. Connect Open WebUI
+## 5. Connect Open WebUI
 
-1. Open **Open WebUI** in your browser (`http://<truenas-ip>:3000`)
-2. Go to **Admin Panel** → **Settings** → **Connections**
-3. Under **OpenAI API** connections, click **Add Connection**:
+1. Open **Open WebUI** → **Admin Panel** → **Settings** → **Connections**
+2. Under **OpenAI API** connections, click **Add Connection**:
    - **URL**: `http://<truenas-ip>:9099`
-   - **API Key**: `<your-api-key>` (must match `PIPELINES_API_KEY` in your `.env`)
-4. Click **Verify Connection** — should show a green checkmark
-5. Click **Save**
-6. Return to the chat interface — **"Paperless RAG"** should appear in the model dropdown
-7. Select it and start asking questions about your documents
+   - **API Key**: `<your-api-key>` (must match `PIPELINES_API_KEY`)
+3. Click **Verify Connection** → green checkmark
+4. **"Paperless RAG"** appears in the model dropdown
 
 ---
 
-## Architecture Overview
+## 6. Verify the Service
 
-```
-┌─ TrueNAS ──────────────────────────────────────────────────────┐
-│                                                                  │
-│  Open WebUI (:3000)                                             │
-│       │                                                          │
-│       │  POST /v1/chat/completions (SSE streaming)              │
-│       ▼                                                          │
-│  Pipelines Server (:9099)                                       │
-│       │                                                          │
-│       ├── classify_query → general_chat (greetings, thanks)     │
-│       ├── classify_query → search_agent → tier1 → tier2 → tier3 │
-│       └── classify_query → follow_up (reuses prior docs)        │
-│       │                                                          │
-│       ├──→ Postgres + pgvector (:5432)                          │
-│       │      Documents, sections, pages, embeddings,            │
-│       │      conversation checkpoints                           │
-│       │                                                          │
-│       ├──→ Ollama (:11434)                                      │
-│       │      gpt-oss:20b (reasoning)                            │
-│       │      llava:13b (image descriptions)                     │
-│       │      nomic-embed-text (embeddings)                      │
-│       │                                                          │
-│       └──→ Paperless-ngx (:8000)                                │
-│              Document search, download, metadata                │
-│                                                                  │
-└──────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## Common Operations
-
-### Rebuild after code changes
 ```bash
-# Rebuild only the pipelines container (postgres stays running)
+# Health check
+curl http://<host>:9099/health
+
+# Model discovery
+curl http://<host>:9099/v1/models
+
+# End-to-end test (SSE stream)
+curl -N -X POST http://<host>:9099/v1/chat/completions \
+  -H "Authorization: Bearer <your-api-key>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"paperless-rag","messages":[{"role":"user","content":"hello"}],"stream":true,"chat_id":"test-1"}'
+```
+
+---
+
+## 7. Common Operations
+
+```bash
+# Rebuild pipeline container after code changes
 docker compose up -d --build pipelines
-```
 
-### View logs
-```bash
-# All services
-docker compose logs -f
-
-# Just the pipeline
+# View logs
 docker compose logs -f pipelines
 
-# Last 50 lines
-docker compose logs pipelines --tail 50
-```
+# Rebuild DB index from vault files (no data loss)
+make rebuild-index
 
-### Reset the database (WARNING: deletes all indexed documents)
-```bash
-docker compose down -v    # Removes containers AND the postgres volume
+# Reset database (WARNING: deletes all index entries, rebuild from vault)
+docker compose down -v
 docker compose up -d --build
-```
+make rebuild-index
 
-### Stop everything
-```bash
-docker compose down       # Stops containers, preserves data volume
-```
-
-### Check service status
-```bash
-docker compose ps
+# Run unit tests
+make test
 ```
 
 ---
 
-## Troubleshooting
+## 8. Troubleshooting
 
-### Pipeline fails to start
-- Check `docker compose logs pipelines` for the error
-- Most common: Ollama not reachable → verify `OLLAMA_URL` is correct and Ollama is running
-- Postgres not ready → the healthcheck should handle this, but check `docker compose ps`
-
-### Open WebUI doesn't show "Paperless RAG" model
-- Verify the connection URL and API key in Open WebUI admin settings
-- Test manually: `curl http://<truenas-ip>:9099/v1/models`
-- Check that port 9099 is accessible from where Open WebUI is running
-
-### Queries return empty or error responses
-- Check if Ollama models are loaded: `curl http://<ollama-ip>:11434/api/tags`
-- Verify Paperless token: `curl -H "Authorization: Token <your-token>" http://<paperless-ip>:8000/api/documents/`
-- Check pipeline logs for specific error messages
-
-### Slow first response
-- First query after startup may be slow (~30-60s) as Ollama loads the model into VRAM
-- Subsequent queries will be much faster
-- If consistently slow, check Ollama GPU utilization and model size vs available VRAM
+| Problem | Check |
+|---------|-------|
+| Pipeline fails to start | `docker compose logs pipelines` — usually Ollama unreachable |
+| Model not in Open WebUI | `curl <host>:9099/v1/models` — verify connection URL + API key |
+| Empty search results | `make rebuild-index` — DB may be empty, vault files are source of truth |
+| Slow first response | Normal — Ollama loads model into VRAM on first query (~30-60s) |
+| Ingestion skips documents | Check LiteParse + PaddleOCR services are running |
 
 ---
 
 ## External Services (NOT in docker-compose)
 
-All on TrueNAS at LAN IP (from `.env`):
-- **Ollama** (`:30068`) — models: `gpt-oss:20b`, `gemma4:26b`, `nomic-embed-text`
-- **Paperless-ngx** (`:30070`) — document source, token auth
-- **Open WebUI** (`:3000`) — chat UI, connects to pipelines server as OpenAI-compatible endpoint
-- **PaddleOCR** (`:8100`) — custom PPStructureV3 service
-- **LiteParse PaddleOCR** (`:8829`) — LiteParse-compatible OCR service
-- **Crawl4AI** (`:11235`) — self-hosted web crawler for WebFetch tool
+All on TrueNAS at LAN IP:
 
----
-
-## Local Development (without Docker)
-
-For testing on your local machine without Docker:
-
-```bash
-# 1. Start a local postgres with pgvector
-docker run -d --name rag-postgres \
-  -e POSTGRES_USER=rag -e POSTGRES_PASSWORD=secret -e POSTGRES_DB=ragdb \
-  -p 5432:5432 pgvector/pgvector:pg16
-
-# 2. Set POSTGRES_DSN to localhost (not "postgres" service name)
-#    In your .env: POSTGRES_DSN=postgresql+asyncpg://rag:secret@localhost:5432/ragdb
-
-# 3. Run migrations
-uv run python scripts/run_migrations.py
-
-# 4. Check service connectivity
-uv run python scripts/check_health.py
-
-# 5. Test the agent directly (without the FastAPI server)
-uv run python scripts/test_agent.py "What warranty do I have for my dishwasher?"
-
-# 6. Or start the FastAPI server locally
-uv run uvicorn main:app --host 0.0.0.0 --port 9099 --app-dir pipelines
-```
+| Service | Port | Purpose |
+|---------|------|---------|
+| Ollama | `:30068` | LLM inference (`gpt-oss:20b`) |
+| Paperless-ngx | `:30070` | Document source, search, download |
+| Open WebUI | `:3000` | Chat UI |
+| LiteParse | `:8200` | PDF → markdown extraction |
+| PaddleOCR | `:8100` | OCR for scanned documents |
+| LiteParse-PaddleOCR | `:8829` | LiteParse-compatible OCR bridge |
+| Crawl4AI | `:11235` | Web page fetching for WebFetch tool |

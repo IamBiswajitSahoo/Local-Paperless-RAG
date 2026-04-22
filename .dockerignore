@@ -1,14 +1,42 @@
+# Git / IDE
+.git
+.gitignore
+.claude
+.python-version
+
+# Python
 .venv
 __pycache__
 *.pyc
 .pytest_cache
-.git
-.claude
-docs
-vault
-services
-scripts
-*.md
+
+# Environment
 .env
 .env.example
+
+# Docker (don't send compose files into build context)
 docker-compose*.yml
+.dockerignore
+
+# Docs / config (not needed in image)
+docs
+*.md
+Makefile
+
+# Data / vault (mounted as volume, not baked in)
+vault
+
+# Services (separate images, not part of pipeline)
+services
+
+# Scripts (dev tooling, not runtime)
+scripts
+
+# Tests
+tests
+
+# Archive (v1 code)
+archive
+
+# Misc
+graphify-out
