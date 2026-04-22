@@ -29,7 +29,9 @@ def _handle_event(event: dict) -> None:
     kind = event["event"]
     name = event.get("name", "")
 
-    if kind == "on_chain_start" and name in ("agent_node", "tool_node"):
+    if kind == "on_chain_start" and name in (
+        "main_agent", "main_tools", "ingest_subgraph", "web_subgraph", "clear_route",
+    ):
         print(f"\n{BOLD}{CYAN}>> {name}{RESET}")
 
     elif kind == "on_chat_model_stream":
@@ -55,12 +57,11 @@ def _handle_event(event: dict) -> None:
 
 
 async def main(query: str) -> None:
-    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+    from langchain_core.messages import AIMessage, HumanMessage
     from langgraph.checkpoint.memory import MemorySaver
     from langgraph.types import Command
 
     from agent.graph import compile_graph
-    from agent.prompts.decomposition import AGENT_SYSTEM_PROMPT
 
     checkpointer = MemorySaver()
     graph = compile_graph(checkpointer=checkpointer)
@@ -71,10 +72,7 @@ async def main(query: str) -> None:
     print("=" * 60)
 
     graph_input = {
-        "messages": [
-            SystemMessage(content=AGENT_SYSTEM_PROMPT),
-            HumanMessage(content=query),
-        ]
+        "messages": [HumanMessage(content=query)]
     }
 
     async for event in graph.astream_events(graph_input, config=config, version="v2"):

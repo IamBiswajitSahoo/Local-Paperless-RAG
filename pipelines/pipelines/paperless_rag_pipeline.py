@@ -10,14 +10,11 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime
 from typing import AsyncGenerator
-from zoneinfo import ZoneInfo
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 
-from agent.prompts.decomposition import AGENT_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -173,30 +170,20 @@ class Pipeline:
         yield _sse_done(chunk_id)
 
     def _build_graph_input(self, messages: list[dict], config: dict) -> dict:  # noqa: ARG002
-        """Build graph input from Open WebUI messages."""
-        # Extract the latest user message
-        user_messages = [m for m in messages if m.get("role") == "user"]
-        latest_query = user_messages[-1]["content"] if user_messages else ""
+        """Build graph input from Open WebUI messages.
 
-        # Build the message list: system prompt with current date/time + conversation history
-        tz = ZoneInfo(os.getenv("TZ", "Asia/Kolkata"))
-        now = datetime.now(tz)
-        time_context = (
-            f"\n\nCURRENT DATE/TIME: {now.strftime('%A, %d %B %Y, %I:%M %p')} "
-            f"({now.strftime('%Z')})"
-        )
-        msg_list = [SystemMessage(content=AGENT_SYSTEM_PROMPT + time_context)]
+        System prompt and time context are injected by the main agent node,
+        not here — each graph node manages its own prompt.
+        """
+        msg_list: list = []
 
-        # Add conversation history (all but the last user message)
-        for m in messages[:-1]:
+        for m in messages:
             role = m.get("role")
             content = m.get("content", "")
             if role == "user":
                 msg_list.append(HumanMessage(content=content))
             elif role == "assistant":
                 msg_list.append(AIMessage(content=content))
-
-        msg_list.append(HumanMessage(content=latest_query))
 
         return {"messages": msg_list}
 

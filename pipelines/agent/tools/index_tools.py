@@ -4,9 +4,13 @@ Thin agent-facing wrappers over store.document_store, providing Postgres
 wiki_index operations as LangGraph @tool functions. These tools let the
 agent check whether a document has been ingested, register new entries,
 and remove documents from the index.
+
+SearchIndex falls back to parsing vault/wiki/index.md when the database
+returns no results (e.g. after a DB reset while vault files still exist).
 """
 
 import logging
+import re
 from datetime import datetime
 
 from langchain_core.tools import tool
@@ -14,7 +18,7 @@ from langchain_core.tools import tool
 from store.db import async_session
 from store.document_store import DocumentStore
 
-from ._vault import append_vault_log
+from ._vault import append_vault_log, get_vault_root
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +44,71 @@ def _wiki_index_to_dict(row, score: int | None = None) -> dict:
     return d
 
 
+# ── index.md fallback ─────────────────────────────────────────────
+
+_ENTITY_RE = re.compile(r"^\d+\.\s+(.+)$")
+_DOCTYPE_RE = re.compile(r"^\s+\d+\.\d+\s+(.+)$")
+_DOC_RE = re.compile(r"^\s+\d+\.\d+\.\d+\s+\[\[(.+?)\]\]\s*—\s*(.+)$")
+
+
+def _parse_index_md() -> list[dict]:
+    """Parse vault/wiki/index.md into a list of entry dicts."""
+    index_path = get_vault_root() / "wiki" / "index.md"
+    if not index_path.exists():
+        return []
+
+    entries = []
+    current_entity = ""
+    current_doc_type = ""
+
+    for line in index_path.read_text(encoding="utf-8").splitlines():
+        m = _ENTITY_RE.match(line)
+        if m:
+            current_entity = m.group(1).strip()
+            continue
+        m = _DOCTYPE_RE.match(line)
+        if m:
+            current_doc_type = m.group(1).strip()
+            continue
+        m = _DOC_RE.match(line)
+        if m:
+            slug = m.group(1).strip()
+            summary = m.group(2).strip()
+            entries.append({
+                "slug": slug,
+                "entity": current_entity,
+                "doc_type": current_doc_type,
+                "wiki_path": f"wiki/documents/{slug}.md",
+                "summary": summary,
+                "source": "index.md",
+            })
+
+    return entries
+
+
+def _search_index_md(keywords: list[str]) -> list[dict]:
+    """Score index.md entries against keywords, return matches."""
+    entries = _parse_index_md()
+    if not entries:
+        return []
+
+    scored = []
+    for entry in entries:
+        score = 0
+        searchable = (
+            f"{entry['entity']} {entry['slug']} {entry['doc_type']} {entry['summary']}"
+        ).lower()
+        for kw in keywords:
+            if kw.lower() in searchable:
+                score += 5
+        if score > 0:
+            entry["score"] = score
+            scored.append((score, entry))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [e for _, e in scored[:10]]
+
+
 # ── SearchIndex ────────────────────────────────────────────────────
 
 
@@ -56,6 +125,7 @@ async def SearchIndex(
     - ID mode: pass `paperless_id` for exact lookup. Returns single result
       or empty list.
 
+    Falls back to vault/wiki/index.md when the database returns no results.
     At least one of query or paperless_id must be provided.
 
     Args:
@@ -79,7 +149,13 @@ async def SearchIndex(
         keywords = query.split()
         rows = await store.search_index(keywords)
         results = [_wiki_index_to_dict(row, score=score) for row, score in rows]
-        return {"results": results, "count": len(results)}
+
+    if not results and keywords:
+        results = _search_index_md(keywords)
+        if results:
+            logger.info("SearchIndex: DB empty, found %d matches in index.md", len(results))
+
+    return {"results": results, "count": len(results)}
 
 
 # ── UpsertIndex ────────────────────────────────────────────────────

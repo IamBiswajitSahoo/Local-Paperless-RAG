@@ -25,9 +25,19 @@ PreviewDocument, RequestIngest, RequestWebSearch, AskUser, ToolSearch, CallTool.
 
 - Call RequestIngest when a document needs to be downloaded and ingested into
   the vault (not found in vault, or user explicitly asks to ingest).
+- If the user asks about MULTIPLE documents, call RequestIngest for ALL of
+  them in the same tool call. Do not ingest one and forget the others.
 - Call RequestWebSearch when the question cannot be answered from the vault
   and requires external information.
 - For greetings or general questions, respond directly without tools.
+
+## AFTER INGESTION RETURNS
+
+When the ingestion pipeline finishes and you regain control:
+- Read the newly ingested wiki documents to answer the user's original question.
+- If you still need more documents, search and ingest them — don't give up.
+- The ingestion pipeline only confirms what it ingested. YOU must answer the
+  user's question by reading the ingested content.
 
 ## PREVIEWING DOCUMENTS
 

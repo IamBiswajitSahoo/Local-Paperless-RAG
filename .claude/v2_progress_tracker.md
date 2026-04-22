@@ -241,38 +241,40 @@ Connect all tools to the LangGraph agent via eager/deferred split with CallTool 
 > No supervisor LLM call — the main agent's tool choices trigger graph transitions.
 > Plan reference: `.claude/v2_plan.md` § 9.
 
-### Phase 7A — State & Routing Tools
+### Phase 7A — State & Routing Tools ✓
 
-- [ ] Extend `AgentState` in `state.py` with `route_to: str`
-- [ ] Create `pipelines/agent/tools/routing_tools.py` with `RequestIngest(paperless_id, reason)` and `RequestWebSearch(query, reason)`
-  - Thin intent-signal tools that set `route_to` on state via `Command(update=...)`
-  - Return confirmation string to the LLM
-- [ ] **Commit:** pending
+- [x] Extend `AgentState` in `state.py` with `route_to: str`
+- [x] Create `pipelines/agent/tools/routing_tools.py` with `RequestIngest(paperless_id, reason)` and `RequestWebSearch(query, reason)`
+  - Thin intent-signal tools — return confirmation string to the LLM
+  - Graph's conditional edge detects their names in tool call history to route
+- [x] **Commit:** `4bd90f0` — v2: Tool-driven routing (Phase 7A–7D)
 
-### Phase 7B — PreviewDocument Tool
+### Phase 7B — PreviewDocument Tool ✓
 
-- [ ] Implement `PreviewDocument(doc_id, page_num?)` in `pipelines/agent/tools/paperless_tools.py`
+- [x] Implement `PreviewDocument(doc_id, page_num?)` in `pipelines/agent/tools/paperless_tools.py`
   - Returns `{url, markdown}` — markdown image tag using `context.get_preview_base_url()`
   - Leverages existing `GET /preview/{doc_id}/{page_num}` endpoint in `main.py`
 - [ ] Unit tests for PreviewDocument (happy path, invalid doc_id, page_num bounds)
-- [ ] **Commit:** pending
+- [x] **Commit:** `4bd90f0`
 
-### Phase 7C — Prompt Split
+### Phase 7C — Prompt Split ✓
 
 Split monolithic `decomposition.py` into 3 focused prompt files.
 
-- [ ] `pipelines/agent/prompts/main.py` — read-only vault search + answer + preview + routing tool instructions
-- [ ] `pipelines/agent/prompts/ingest.py` — download → extract → ingest pipeline, mandatory completion
-- [ ] `pipelines/agent/prompts/web.py` — external web search + summarization
-- [ ] **Commit:** pending
+- [x] `pipelines/agent/prompts/main.py` — read-only vault search + answer + preview + routing tool instructions
+- [x] `pipelines/agent/prompts/ingest.py` — download → extract → ingest pipeline, mandatory completion
+- [x] `pipelines/agent/prompts/web.py` — external web search + summarization
+- [x] **Commit:** `4bd90f0`
 
-### Phase 7D — Per-Node Tool Groups
+### Phase 7D — Per-Node Tool Groups ✓
 
-- [ ] Define in `tools/__init__.py`: `MAIN_TOOLS`, `INGEST_TOOLS`, `WEB_TOOLS`
-- [ ] `MAIN_TOOLS`: SearchIndex, Read, ReadFrontmatter, Grep, Glob, SearchPaperless, PreviewDocument, RequestIngest, RequestWebSearch, AskUser, ToolSearch, CallTool
-- [ ] `INGEST_TOOLS`: DownloadPaperless, ExtractDocument, IngestDocument, SearchIndex, AskUser
-- [ ] `WEB_TOOLS`: WebFetch, AskUser
-- [ ] **Commit:** pending
+- [x] Define in `tools/__init__.py`: `MAIN_TOOLS`, `MAIN_DEFERRED`, `INGEST_TOOLS`, `WEB_TOOLS`
+- [x] `MAIN_TOOLS`: SearchIndex, Read, ReadFrontmatter, Grep, Glob, SearchPaperless, PreviewDocument, RequestIngest, RequestWebSearch, AskUser, ToolSearch, CallTool
+- [x] `INGEST_TOOLS`: DownloadPaperless, ExtractDocument, IngestDocument, SearchIndex, AskUser
+- [x] `WEB_TOOLS`: WebFetch, AskUser
+- [x] `ALL_TOOLS` computed as union of new groups
+- [x] Legacy `EAGER_TOOLS`/`DEFERRED_TOOLS` kept for backward compat until 7E
+- [x] **Commit:** `4bd90f0`
 
 ### Phase 7E — Graph Rewrite
 

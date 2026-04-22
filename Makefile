@@ -1,4 +1,4 @@
-.PHONY: push run-test test test-unit test-db-up test-db-down \
+.PHONY: push run-test rebuild-index test test-unit test-db-up test-db-down \
 	build-ocr push-ocr build-liteparse push-liteparse build-paddleocr push-paddleocr \
 	build-services push-services
 
@@ -19,6 +19,13 @@ else
 endif
 	uv run python scripts/run_migrations.py
 	uv run python scripts/test_agent.py "$(q)"
+
+rebuild-index:
+	@docker start rag-postgres 2>/dev/null || \
+		(docker run -d --name rag-postgres \
+			-e POSTGRES_USER=rag -e POSTGRES_PASSWORD=secret -e POSTGRES_DB=ragdb \
+			-p 5432:5432 pgvector/pgvector:pg16 && sleep 2)
+	uv run python scripts/rebuild_index.py
 
 test: test-db-up
 	uv run pytest tests/ -v; ret=$$?; $(MAKE) test-db-down; exit $$ret

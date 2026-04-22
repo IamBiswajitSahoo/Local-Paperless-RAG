@@ -5,9 +5,6 @@ MAIN_DEFERRED: discoverable via ToolSearch in the main agent.
 INGEST_TOOLS: bound to the ingest subgraph (download → extract → ingest).
 WEB_TOOLS: bound to the web search subgraph.
 ALL_TOOLS: union for ToolSearch registry population.
-
-Legacy EAGER_TOOLS / DEFERRED_TOOLS kept for backward compat until graph.py
-is rewritten in Phase 7E.
 """
 
 from .extraction_tools import ExtractDocument
@@ -19,7 +16,7 @@ from .routing_tools import RequestIngest, RequestWebSearch
 from .utilities import AskUser, Bash, CallTool, ToolSearch, WebFetch
 from .vault_tools import ReadFrontmatter, WriteFrontmatter
 
-# ── Per-node tool groups (Phase 7) ─────────────────────────────
+# ── Per-node tool groups ──────────────────────────────────────
 
 MAIN_TOOLS = [
     SearchIndex,
@@ -53,36 +50,14 @@ WEB_TOOLS = [
     AskUser,
 ]
 
-# ── Legacy groups (used by current graph.py until Phase 7E) ────
-
-EAGER_TOOLS = [
-    SearchIndex,
-    Read,
-    Grep,
-    ToolSearch,
-    CallTool,
-    AskUser,
-]
-
-DEFERRED_TOOLS = [
-    SearchPaperless,
-    ReadFrontmatter,
-    Glob,
-    DownloadPaperless,
-    ExtractDocument,
-    IngestDocument,
-    Write,
-    WriteFrontmatter,
-    Edit,
-    UpsertIndex,
-    DeleteIndex,
-    Bash,
-    WebFetch,
-]
-
-ALL_TOOLS = list({t for group in [MAIN_TOOLS, MAIN_DEFERRED, INGEST_TOOLS, WEB_TOOLS] for t in group})
+_seen: set[str] = set()
+ALL_TOOLS: list = []
+for _group in [MAIN_TOOLS, MAIN_DEFERRED, INGEST_TOOLS, WEB_TOOLS]:
+    for _t in _group:
+        if _t.name not in _seen:
+            _seen.add(_t.name)
+            ALL_TOOLS.append(_t)
 
 __all__ = [
-    "MAIN_TOOLS", "MAIN_DEFERRED", "INGEST_TOOLS", "WEB_TOOLS",
-    "EAGER_TOOLS", "DEFERRED_TOOLS", "ALL_TOOLS",
+    "MAIN_TOOLS", "MAIN_DEFERRED", "INGEST_TOOLS", "WEB_TOOLS", "ALL_TOOLS",
 ]
