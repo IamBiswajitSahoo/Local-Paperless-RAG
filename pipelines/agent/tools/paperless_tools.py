@@ -1,9 +1,10 @@
-"""Phase 5D — Paperless tools: SearchPaperless, DownloadPaperless.
+"""Paperless tools: SearchPaperless, DownloadPaperless, PreviewDocument.
 
 Thin agent-facing wrappers over paperless.client.PaperlessClient.
 SearchPaperless resolves tag/correspondent/doc_type IDs to human-readable
 names via a TTL-based metadata cache.  DownloadPaperless saves the PDF to
 $VAULT_ROOT/raw/{id}-{slug}.pdf and returns metadata for downstream tools.
+PreviewDocument returns inline markdown image URLs for Open WebUI rendering.
 """
 
 import logging
@@ -13,6 +14,7 @@ import time
 
 from langchain_core.tools import tool
 
+from agent.context import get_preview_base_url
 from paperless.client import PaperlessClient
 from ._vault import get_vault_root, to_vault_relative
 
@@ -180,3 +182,31 @@ async def DownloadPaperless(paperless_id: int, force: bool = False) -> dict:
         }
     finally:
         await client.close()
+
+
+# ── PreviewDocument ─────────────────────────────────────────────
+
+
+@tool
+async def PreviewDocument(doc_id: int, page_num: int = 0) -> dict:
+    """Return an inline markdown image URL for a document page.
+
+    The image is served by the existing GET /preview/{doc_id}/{page_num}
+    endpoint — this tool just constructs the URL and markdown tag.
+    Use this to show document pages inline in the chat.
+
+    Args:
+        doc_id: Paperless-ngx document ID.
+        page_num: Page number to preview (0-indexed, default 0).
+
+    Returns:
+        Dict with url and markdown (ready to render in Open WebUI).
+    """
+    if page_num < 0:
+        raise ValueError("page_num must be >= 0")
+
+    base_url = get_preview_base_url()
+    url = f"{base_url}/preview/{doc_id}/{page_num}"
+    markdown = f"![Page {page_num} of document {doc_id}]({url})"
+
+    return {"url": url, "markdown": markdown}

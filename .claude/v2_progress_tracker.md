@@ -235,12 +235,21 @@ Connect all tools to the LangGraph agent via eager/deferred split with CallTool 
 
 ---
 
-## Phase 7 — Multi-Agent Routing (supersedes single ReAct loop)
+## Phase 7 — Tool-Driven Routing (supersedes single ReAct loop)
 
-> Replaces the monolithic ReAct loop with a LangGraph supervisor + 3 specialized sub-agents.
+> Replaces the monolithic ReAct loop with conditional routing via tool-driven state flags + focused subgraphs.
+> No supervisor LLM call — the main agent's tool choices trigger graph transitions.
 > Plan reference: `.claude/v2_plan.md` § 9.
 
-### Phase 7A — PreviewDocument Tool
+### Phase 7A — State & Routing Tools
+
+- [ ] Extend `AgentState` in `state.py` with `route_to: str`
+- [ ] Create `pipelines/agent/tools/routing_tools.py` with `RequestIngest(paperless_id, reason)` and `RequestWebSearch(query, reason)`
+  - Thin intent-signal tools that set `route_to` on state via `Command(update=...)`
+  - Return confirmation string to the LLM
+- [ ] **Commit:** pending
+
+### Phase 7B — PreviewDocument Tool
 
 - [ ] Implement `PreviewDocument(doc_id, page_num?)` in `pipelines/agent/tools/paperless_tools.py`
   - Returns `{url, markdown}` — markdown image tag using `context.get_preview_base_url()`
@@ -248,41 +257,41 @@ Connect all tools to the LangGraph agent via eager/deferred split with CallTool 
 - [ ] Unit tests for PreviewDocument (happy path, invalid doc_id, page_num bounds)
 - [ ] **Commit:** pending
 
-### Phase 7B — Prompt Split
+### Phase 7C — Prompt Split
 
-Split monolithic `decomposition.py` into 4 focused prompt files.
+Split monolithic `decomposition.py` into 3 focused prompt files.
 
-- [ ] `pipelines/agent/prompts/supervisor.py` — intent classification, agent descriptions (semantic, not keyword-based)
-- [ ] `pipelines/agent/prompts/query.py` — read-only vault search + answer + preview
+- [ ] `pipelines/agent/prompts/main.py` — read-only vault search + answer + preview + routing tool instructions
 - [ ] `pipelines/agent/prompts/ingest.py` — download → extract → ingest pipeline, mandatory completion
-- [ ] `pipelines/agent/prompts/general.py` — greetings, general chat, no tools
+- [ ] `pipelines/agent/prompts/web.py` — external web search + summarization
 - [ ] **Commit:** pending
 
-### Phase 7C — Per-Agent Tool Groups
+### Phase 7D — Per-Node Tool Groups
 
-- [ ] Define in `tools/__init__.py`: `QUERY_EAGER_TOOLS`, `QUERY_DEFERRED_TOOLS`, `INGEST_EAGER_TOOLS`, `INGEST_DEFERRED_TOOLS`
-- [ ] Per-agent ToolSearch/CallTool registries (each agent discovers only its own deferred tools)
+- [ ] Define in `tools/__init__.py`: `MAIN_TOOLS`, `INGEST_TOOLS`, `WEB_TOOLS`
+- [ ] `MAIN_TOOLS`: SearchIndex, Read, ReadFrontmatter, Grep, Glob, SearchPaperless, PreviewDocument, RequestIngest, RequestWebSearch, AskUser, ToolSearch, CallTool
+- [ ] `INGEST_TOOLS`: DownloadPaperless, ExtractDocument, IngestDocument, SearchIndex, AskUser
+- [ ] `WEB_TOOLS`: WebFetch, AskUser
 - [ ] **Commit:** pending
 
-### Phase 7D — Supervisor Graph
+### Phase 7E — Graph Rewrite
 
-- [ ] Add `langgraph-supervisor` dependency to `pyproject.toml`
-- [ ] Rewrite `graph.py` — `create_supervisor` + `create_react_agent` for each sub-agent
-- [ ] Sub-agents compiled as **subgraph nodes** (not function nodes) for interrupt propagation
-- [ ] Max iterations: QueryAgent 10, IngestAgent 20, GeneralAgent 1
-- [ ] State output mode: `full_history`
-- [ ] Adjust or remove `search_node.py` if replaced by `create_react_agent` internals
+- [ ] Rewrite `graph.py` — `create_react_agent` for main agent + ingest/web subgraphs
+- [ ] Conditional edge `route_after_main`: checks `route_to` → routes to ingest_subgraph, web_subgraph, or END
+- [ ] `clear_route` node after each subgraph resets `route_to` to `""` before returning to main agent
+- [ ] Subgraphs compiled as **subgraph nodes** for interrupt propagation
+- [ ] Max iterations: MainAgent 10, IngestSubgraph 20, WebSubgraph 5
+- [ ] Remove `search_node.py` (replaced by `create_react_agent`)
 - [ ] **Commit:** pending
 
-### Phase 7E — Integration Testing
+### Phase 7F — Integration Testing
 
-- [ ] Test: greeting → GeneralAgent routes correctly
-- [ ] Test: vault query → QueryAgent routes correctly
-- [ ] Test: "ingest document X" → IngestAgent routes correctly
-- [ ] Test: query-then-ingest handoff (QueryAgent finds unindexed doc → user confirms → IngestAgent)
-- [ ] Test: AskUser interrupt propagates through subgraph and resumes in correct sub-agent
+- [ ] Test: greeting → direct response from MainAgent (no subgraph, no routing)
+- [ ] Test: vault query → MainAgent answers from vault
+- [ ] Test: "ingest document X" → RequestIngest → IngestSubgraph → MainAgent confirms
+- [ ] Test: query-not-in-vault → RequestIngest fallback → IngestSubgraph → MainAgent answers
+- [ ] Test: AskUser interrupt propagates through subgraph and resumes correctly
 - [ ] Test: large document ingestion completes full pipeline without skipping IngestDocument
-- [ ] Test: IngestAgent iteration exhaustion surfaces error to user, retry works with fresh budget
 - [ ] Test: PreviewDocument returns inline image markdown renderable in Open WebUI
 - [ ] **Commit:** pending
 

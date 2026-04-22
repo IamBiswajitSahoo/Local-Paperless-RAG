@@ -177,121 +177,178 @@ You will have:
 
 ---
 
-## 9. Multi-Agent Routing (supersedes single ReAct loop)
+## 9. Tool-Driven Routing (supersedes single ReAct loop)
 
 **Why.** The single ReAct loop with one monolithic system prompt fails on ingestion for large documents. After `ExtractDocument` returns a big markdown payload, gemma4:26b loses track of the mandatory `IngestDocument` call — the competing query instructions and large tool set cause "lost in the middle" degradation. Stricter prompt wording was tried and didn't reliably fix it. The root cause is architectural: one prompt trying to govern two fundamentally different workflows (read-only query vs. multi-step stateful ingestion).
 
-**Pattern.** LangGraph **supervisor** pattern — a lightweight router LLM call classifies user intent and hands off to a specialized sub-agent. Each sub-agent is a self-contained ReAct loop (`create_react_agent`) with its own system prompt and tool set, but sharing the same `ChatOllama` model (gemma4:26b). Library: `langgraph-supervisor` (`create_supervisor` + `create_handoff_tool`), or manual conditional routing if the dependency is undesirable.
+**Pattern.** Tool-driven conditional routing — the main agent's tool choices trigger transitions to focused subgraphs via conditional edges on `AgentState`. No supervisor LLM call; the agent *is* the router through the tools it picks. Routing signals are lightweight tool calls (`RequestIngest`, `RequestWebSearch`) that set state flags and hand off to a subgraph with its own prompt and tool set. Each subgraph is a `create_react_agent` with a focused tool set. When the subgraph completes, control returns to the main agent which can answer the user.
+
+**Rejected alternative:** Supervisor pattern (`langgraph-supervisor`). Adds an extra LLM classification call on every turn, more moving parts, and the intent is already expressed by the tool the agent picks. Supervisor is better when intent is ambiguous and tool selection can't disambiguate, or when there are many agents that need orchestration. With 2-3 clear subgraphs, tool-driven routing is simpler and faster.
 
 ### Graph topology
 
 ```
-User → Supervisor → routing decision
-                  ├─→ QueryAgent    (read-only vault search + answer + preview)
-                  ├─→ IngestAgent   (download → extract → ingest, mandatory completion)
-                  └─→ GeneralAgent  (greetings, general chat, no tools)
+User → MainAgent (query tools bound)
+           │
+           ├─ tools_condition → query_tool_node → MainAgent (normal ReAct loop)
+           │
+           ├─ RequestIngest called → route_after_tools →
+           │     IngestSubgraph (ingest tools, focused prompt)
+           │         → set ingestion_done=True → MainAgent → answer user
+           │
+           ├─ RequestWebSearch called → route_after_tools →
+           │     WebSubgraph (web tools, focused prompt)
+           │         → set web_done=True → MainAgent → answer user
+           │
+           └─ no tool calls → END (direct text response)
 ```
 
-All agents share `MessagesState` (the existing `AgentState` with `messages: list[BaseMessage]`). The supervisor sees the full conversation history and routes based on intent. When a sub-agent finishes, control returns to the supervisor, which can route again or respond to the user.
+### State design
+
+```python
+class AgentState(TypedDict):
+    messages: Annotated[list[BaseMessage], operator.add]
+    route_to: str           # "" | "ingest" | "web" — set by routing edge, cleared after subgraph
+```
+
+The `route_to` field is the routing signal. Routing tools (`RequestIngest`, `RequestWebSearch`) are thin wrappers that return a confirmation message to the LLM and set `route_to` via a `Command(update=...)`. The conditional edge after `query_tool_node` checks `route_to`:
+- `""` → back to `MainAgent` (normal ReAct loop)
+- `"ingest"` → `IngestSubgraph`
+- `"web"` → `WebSubgraph`
+
+### Routing tools
+
+These are NOT real tools that do work — they're intent signals that trigger graph transitions.
+
+| Tool | Sets `route_to` | Parameters | When to call |
+|------|-----------------|------------|--------------|
+| `RequestIngest` | `"ingest"` | `paperless_id: int`, `reason: str` | SearchIndex found no vault entry, or user explicitly asks to ingest |
+| `RequestWebSearch` | `"web"` | `query: str`, `reason: str` | Query not answerable from vault, needs external information |
+
+The main agent prompt instructs the LLM to call these tools when it determines the query needs routing. The `reason` parameter helps the subgraph understand the context.
 
 ### Tool distribution
 
-Each sub-agent uses ToolSearch/CallTool indirection for scalability — tools are registered per-agent and discovered at runtime.
-
-| Agent | Eager Tools | Deferred (via ToolSearch + CallTool) | Prompt Focus |
-|-------|-------------|--------------------------------------|--------------|
-| **Supervisor** | handoff tools only (auto-generated) | — | Classify intent: query, ingest, or general. Route to the right agent. Never answer directly. |
-| **QueryAgent** | SearchIndex, Read, ReadFrontmatter, Grep, Glob, SearchPaperless, PreviewDocument, AskUser, ToolSearch, CallTool | WebFetch, Bash | "Answer from vault. SearchIndex first, SearchPaperless second. Read-only — never download or write." |
-| **IngestAgent** | SearchPaperless, DownloadPaperless, ExtractDocument, IngestDocument, SearchIndex, AskUser, ToolSearch, CallTool | Read, ReadFrontmatter | "Download, extract, ingest. The pipeline is: DownloadPaperless → ExtractDocument → IngestDocument. NEVER exit before IngestDocument completes." |
-| **GeneralAgent** | (none) | — | "Handle greetings and general questions. Respond directly without tools." |
+| Node | Eager Tools | Deferred (via ToolSearch + CallTool) | Prompt Focus |
+|------|-------------|--------------------------------------|--------------|
+| **MainAgent** | SearchIndex, Read, ReadFrontmatter, Grep, Glob, SearchPaperless, PreviewDocument, RequestIngest, RequestWebSearch, AskUser, ToolSearch, CallTool | Bash | "Answer from vault. SearchIndex first, SearchPaperless second. Read-only — never download or write. If document not in vault, call RequestIngest. If external info needed, call RequestWebSearch." |
+| **IngestSubgraph** | DownloadPaperless, ExtractDocument, IngestDocument, SearchIndex, AskUser | Read, ReadFrontmatter | "Download, extract, ingest. Pipeline: DownloadPaperless → ExtractDocument → IngestDocument. NEVER exit before IngestDocument completes." |
+| **WebSubgraph** | WebFetch, AskUser | — | "Fetch external information to answer the query. Summarize findings." |
 
 ### PreviewDocument tool
 
 Returns a markdown image URL for inline rendering in Open WebUI. Does not fetch the image — the existing HTTP endpoint (`GET /preview/{doc_id}/{page_num}` in `main.py`) does the heavy lifting when the browser requests it.
 
 - **Input:** `doc_id: int`, `page_num: int = 0`
-- **Output:** `{url: str, markdown: str}` — markdown is `![Page {page_num} of document {doc_id}]({base_url}/preview/{doc_id}/{page_num})`
+- **Output:** `{url, markdown}` — markdown is `![Page {page_num} of document {doc_id}]({base_url}/preview/{doc_id}/{page_num})`
 - **Base URL:** derived per-request via `context.get_preview_base_url()` (already implemented)
-- **Agent:** QueryAgent only (read-only operation)
+- **Node:** MainAgent only (read-only operation)
 
 ### Why this solves the problem
 
-1. **Shorter, focused prompts** — IngestAgent's prompt only describes the ingest pipeline. No competing query instructions to distract the LLM after a large extraction result.
-2. **Smaller tool sets** — gemma4:26b sees 6–10 tools instead of 17 per call, reducing tool-selection confusion. IngestAgent can't "just answer" because it doesn't have Read/Grep for arbitrary vault browsing.
-3. **Mandatory completion is structurally enforced** — IngestAgent's prompt and tool set make the download→extract→ingest chain the only viable path. The LLM has no alternative but to complete it.
-4. **Same LLM, no extra cost** — all agents use the same `ChatOllama(model="gemma4:26b")` instance with different `bind_tools()` calls.
+1. **Zero extra LLM calls for routing** — the intent is implicit in the tool the agent picks. No supervisor classification step on every turn.
+2. **Focused subgraph prompts** — IngestSubgraph's prompt only describes the ingest pipeline. No competing query instructions to distract the LLM after a large extraction result.
+3. **Smaller tool sets per subgraph** — IngestSubgraph sees 5 tools instead of 17. Can't "just answer" because it doesn't have Read/Grep for arbitrary vault browsing.
+4. **Mandatory completion is structurally enforced** — IngestSubgraph's tool set makes download→extract→ingest the only viable path.
+5. **Same LLM, no extra cost** — all nodes use the same `ChatOllama(model="gemma4:26b")` instance with different `bind_tools()` calls.
+6. **Scales naturally** — adding web search (or any future subgraph) is just another routing tool + subgraph, not a supervisor rule.
 
 ### Implementation sketch
 
 ```python
-from langgraph.prebuilt import create_react_agent
-from langgraph_supervisor import create_supervisor
+from langgraph.graph import END, StateGraph
+from langgraph.prebuilt import create_react_agent, ToolNode, tools_condition
 
-model = get_llm(thinking=True)  # existing factory, no bind_tools here
+model = get_llm(thinking=True)
 
-query_agent = create_react_agent(
+# Main agent — query-focused with routing tools
+main_agent = create_react_agent(
     model=model,
-    tools=QUERY_TOOLS,         # SearchIndex, Read, ReadFrontmatter, Grep, Glob, SearchPaperless, PreviewDocument, AskUser, ToolSearch, CallTool
-    name="query_agent",
-    prompt=QUERY_SYSTEM_PROMPT,
+    tools=MAIN_TOOLS,          # SearchIndex, Read, Grep, ..., RequestIngest, RequestWebSearch
+    name="main_agent",
+    prompt=MAIN_SYSTEM_PROMPT,
 )
 
-ingest_agent = create_react_agent(
+# Ingest subgraph — focused pipeline
+ingest_subgraph = create_react_agent(
     model=model,
-    tools=INGEST_TOOLS,        # SearchPaperless, DownloadPaperless, ExtractDocument, IngestDocument, SearchIndex, AskUser, ToolSearch, CallTool
+    tools=INGEST_TOOLS,        # DownloadPaperless, ExtractDocument, IngestDocument, SearchIndex, AskUser
     name="ingest_agent",
     prompt=INGEST_SYSTEM_PROMPT,
 )
 
-general_agent = create_react_agent(
+# Web subgraph — external search
+web_subgraph = create_react_agent(
     model=model,
-    tools=[],
-    name="general_agent",
-    prompt=GENERAL_SYSTEM_PROMPT,
+    tools=WEB_TOOLS,           # WebFetch, AskUser
+    name="web_agent",
+    prompt=WEB_SYSTEM_PROMPT,
 )
 
-workflow = create_supervisor(
-    [query_agent, ingest_agent, general_agent],
-    model=model,
-    prompt=SUPERVISOR_PROMPT,
-)
-app = workflow.compile(checkpointer=checkpointer)
+def route_after_main(state: AgentState) -> str:
+    route = state.get("route_to", "")
+    if route == "ingest":
+        return "ingest_subgraph"
+    elif route == "web":
+        return "web_subgraph"
+    return END
+
+def clear_route(state: AgentState) -> dict:
+    return {"route_to": ""}
+
+graph = StateGraph(AgentState)
+graph.add_node("main_agent", main_agent)
+graph.add_node("ingest_subgraph", ingest_subgraph)
+graph.add_node("web_subgraph", web_subgraph)
+graph.add_node("clear_route", clear_route)
+
+graph.set_entry_point("main_agent")
+graph.add_conditional_edges("main_agent", route_after_main)
+graph.add_edge("ingest_subgraph", "clear_route")
+graph.add_edge("web_subgraph", "clear_route")
+graph.add_edge("clear_route", "main_agent")
+
+app = graph.compile(checkpointer=checkpointer)
 ```
 
-### Finalized design decisions
+### Design decisions
 
-1. **ToolSearch/CallTool per sub-agent.** Each sub-agent uses ToolSearch/CallTool indirection for scalability. Eager tools are directly bound; less-common tools are deferred and discovered at runtime. This makes adding new tools a registry change, not a graph rewire.
+1. **Routing tools as intent signals.** `RequestIngest` and `RequestWebSearch` are thin tools that set `route_to` on state and return a confirmation string. They don't do real work — the subgraph does. This keeps the routing mechanism simple and testable.
 
-2. **AskUser interrupt propagation.** `interrupt()` propagates up through subgraphs in LangGraph. Each sub-agent is compiled as a **subgraph node** (not a plain function node), so the checkpointer automatically routes `Command(resume=...)` back to the interrupted sub-agent. The pipeline's existing resume logic needs only minor adjustment.
+2. **AskUser interrupt propagation.** `interrupt()` propagates up through subgraphs in LangGraph. Each subgraph is compiled as a **subgraph node** (not a plain function node), so the checkpointer automatically routes `Command(resume=...)` back to the interrupted subgraph.
 
-3. **Query-then-ingest handoff.** QueryAgent suggests ingestion, user confirms, supervisor routes to IngestAgent. This keeps agents cleanly separated — QueryAgent never initiates ingest workflows. The supervisor prompt treats "yes"/"go ahead" after an ingestion suggestion as an IngestAgent trigger.
+3. **Query-then-ingest fallback.** MainAgent searches vault, finds nothing, calls `RequestIngest(paperless_id, reason="not in vault")` → IngestSubgraph runs the full pipeline → control returns to MainAgent → answers the user's original query from the now-ingested document.
 
-4. **Supervisor prompt design.** Intent descriptions, not keyword matching. The supervisor classifies using semantic descriptions:
-   - QueryAgent: "User wants to find, read, preview, or ask questions about documents"
-   - IngestAgent: "User wants to download, add, or process new documents into the vault"
-   - GeneralAgent: "Anything not about documents — greetings, general questions"
+4. **Explicit ingest requests.** User says "download and ingest document 42" → MainAgent calls `RequestIngest(paperless_id=42, reason="user requested")` → same IngestSubgraph path. No separate intent classification needed.
 
-5. **Max iterations per sub-agent.** QueryAgent: 10 (search + read cycles). IngestAgent: 20 (download + extract + ingest is 3 minimum, but retries and AskUser add steps). GeneralAgent: 1 (no tools, single response). Iteration counter resets per-invocation — if IngestAgent exhausts its budget, the error surfaces to the user via the LLM, and the user can request a retry (supervisor routes to IngestAgent again with a fresh budget).
+5. **Max iterations.** MainAgent: 10 (search + read cycles). IngestSubgraph: 20 (download + extract + ingest is 3 minimum, but retries and AskUser add steps). WebSubgraph: 5. Iteration limits are set via `create_react_agent(recursion_limit=...)`.
 
-6. **State output mode.** Start with `output_mode="full_history"` so the supervisor has full context for routing decisions. Optimize later with message summarization after N exchanges if conversations grow too long.
+6. **General chat.** No separate GeneralAgent node. If the user sends a greeting or general question, MainAgent responds directly without tool calls → `route_after_main` returns END. One fewer node in the graph.
 
-### Dependency and migration path
+### Files to change
 
-- **New dependency:** `langgraph-supervisor` (or build routing manually with conditional edges)
-- **New tool:** `PreviewDocument` in `pipelines/agent/tools/paperless_tools.py` (leverages existing `/preview/{doc_id}/{page_num}` endpoint)
-- **Files to change:** `pipelines/agent/graph.py` (replace single ReAct loop with supervisor graph), `pipelines/agent/prompts/` (split into 4 prompt files), `pipelines/agent/tools/__init__.py` (define per-agent tool groups with eager/deferred splits), `pipelines/agent/nodes/search_node.py` (may be replaced by `create_react_agent` internals)
-- **Files unchanged:** all tool implementations, `pipelines/main.py`, `pipelines/pipelines/paperless_rag_pipeline.py` (graph interface stays the same — `.astream_events()` works identically)
-- **Rollback:** keep the old `decomposition.py` prompt and single-loop `graph.py` on a branch. The tool implementations are shared, so switching back is a graph-level change only.
+- `pipelines/agent/state.py` — add `route_to` field
+- `pipelines/agent/tools/routing_tools.py` — new file: `RequestIngest`, `RequestWebSearch`
+- `pipelines/agent/tools/paperless_tools.py` — add `PreviewDocument`
+- `pipelines/agent/tools/__init__.py` — define `MAIN_TOOLS`, `INGEST_TOOLS`, `WEB_TOOLS`
+- `pipelines/agent/prompts/` — split into `main.py`, `ingest.py`, `web.py` (3 files, not 4)
+- `pipelines/agent/graph.py` — rewrite with conditional routing + subgraphs
+- `pipelines/agent/nodes/search_node.py` — remove (replaced by `create_react_agent`)
+- **Files unchanged:** all tool implementations, `pipelines/main.py`, `pipelines/pipelines/paperless_rag_pipeline.py`
 
 ### Sequence
 
-1. Add `langgraph-supervisor` dependency
-2. Implement `PreviewDocument` tool in `paperless_tools.py`
-3. Split `decomposition.py` into 4 prompt files: `supervisor.py`, `query.py`, `ingest.py`, `general.py`
-4. Define per-agent tool groups in `tools/__init__.py`: `QUERY_TOOLS`, `QUERY_DEFERRED`, `INGEST_TOOLS`, `INGEST_DEFERRED`
-5. Rewrite `graph.py` to use `create_supervisor` + `create_react_agent` (sub-agents as subgraph nodes)
-6. Adjust `search_node.py` or remove if `create_react_agent` replaces it
-7. Test: greeting → GeneralAgent, vault query → QueryAgent, "ingest document X" → IngestAgent
-8. Test: query-then-ingest handoff (QueryAgent finds unindexed doc → user confirms → IngestAgent ingests it)
-9. Test: large document ingestion completes the full pipeline without skipping IngestDocument
-10. Test: PreviewDocument returns inline image in Open WebUI
+1. Extend `AgentState` with routing fields
+2. Implement routing tools (`RequestIngest`, `RequestWebSearch`)
+3. Implement `PreviewDocument` tool
+4. Split prompts into `main.py`, `ingest.py`, `web.py`
+5. Define per-node tool groups in `tools/__init__.py`
+6. Rewrite `graph.py` with conditional routing + `create_react_agent` subgraphs
+7. Remove `search_node.py`
+8. Test: greeting → direct response (no subgraph)
+9. Test: vault query → MainAgent answers from vault
+10. Test: "ingest document X" → RequestIngest → IngestSubgraph → MainAgent confirms
+11. Test: query-not-in-vault → RequestIngest fallback → IngestSubgraph → MainAgent answers
+12. Test: AskUser interrupt propagates through subgraph and resumes correctly
+13. Test: large document ingestion completes full pipeline without skipping IngestDocument
+14. Test: PreviewDocument returns inline image markdown
