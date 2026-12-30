@@ -14,7 +14,7 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [x] Write `archive/README.md` with mapping table: original path → v2 replacement
 - [x] Archive previous `CLAUDE.md` to `archive/v1/CLAUDE.md`
 - [x] **Decision logged:** `archive/` committed to git (not gitignored)
-- [x] **Commit:** `a3cc857` — phases 1-3 initial commit
+- [x] **Commit:** `51eed3a` — phases 1-3 initial commit
 
 ---
 
@@ -24,7 +24,7 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [x] Add one-line contract at top of the file (cache URL + lazy-fill rule)
 - [x] Add `## LiteParse docs` section to `CLAUDE.md` codifying the lookup rule
 - [x] **Decision logged:** started flat (`docs/liteparse/liteparse.md`)
-- [x] **Commit:** `a3cc857` — included in phases 1-3 commit
+- [x] **Commit:** `51eed3a` — included in phases 1-3 commit
 
 ---
 
@@ -37,8 +37,8 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [x] Naming conventions documented in `vault/schema.md` (not a separate file)
 - [x] **Decision logged:** images live in `raw/images/{slug}/page-{N}/img-{M}.png`
 - [x] Updated `.gitignore` with vault exceptions (track `*.md`, ignore `*.pdf`)
-- [x] **Commit:** `1439d18` — vault workflows + liteparse-paddleocr service
-- [x] **Revised:** `66445d6` — book-style index, page splitting, summary-first queries, skeleton lint
+- [x] **Commit:** `f4d2345` — vault workflows + liteparse-paddleocr service
+- [x] **Revised:** `6bb2d88` — book-style index, page splitting, summary-first queries, skeleton lint
 
 ---
 
@@ -49,7 +49,7 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [x] Updated `pipelines/store/models.py` — replaced multi-table ORM with single `WikiIndex`
 - [x] Rewritten `pipelines/store/document_store.py` — three methods: `upsert_index`, `search_index`, `get_by_paperless_id`
 - [x] **Decision logged:** fresh DB migration — old content is rejected quality
-- [x] **Commit:** `b636f46` — DB schema, `38da2be` — migration consolidation
+- [x] **Commit:** `1b6e2b0` — DB schema, `1944f43` — migration consolidation
 
 ---
 
@@ -65,7 +65,7 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [x] `PADDLEOCR_URL` added to `.env` and `.env.example`
 - [x] Root `pyproject.toml` updated with workspace members
 - [x] Test tooling: `Makefile`, `test.sh`, test images for both services
-- [x] **Commits:** `6d498e6`, `72e6cad`, `1439d18`, `21bb08a`
+- [x] **Commits:** `70441dc`, `38b81b5`, `f4d2345`, `aad3fc7`
 
 ---
 
@@ -80,7 +80,7 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [x] `vault/wiki/index.md` — book-style numbered format with per-page listings
 - [x] `vault/wiki/log.md` — append-only table
 - [x] CLAUDE.md fully rewritten for v2 architecture
-- [x] **Commits:** `1439d18`, `8487aec`, `66445d6`
+- [x] **Commits:** `f4d2345`, `a09b41c`, `6bb2d88`
 
 ---
 
@@ -95,39 +95,39 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [x] `Read`, `Write`, `Edit`, `Glob`, `Grep` — all vault-scoped
 - [x] Shared utilities: `_vault.py`, `_state.py`, `_edit.py`
 - [x] 45 unit tests
-- [x] **Commit:** `c6356c7`
+- [x] **Commit:** `2438967`
 
 ### Phase 5B — Vault Tools (`vault_tools.py`) ✓
 
 - [x] `ReadFrontmatter`, `WriteFrontmatter`
 - [x] 28 unit tests
-- [x] **Commit:** `f389b07`
+- [x] **Commit:** `5b66612`
 
 ### Phase 5C — Index Tools (`index_tools.py`) ✓
 
 - [x] `SearchIndex`, `UpsertIndex`, `DeleteIndex`
 - [x] SearchIndex: DB-first with index.md fallback when DB returns no results
 - [x] 18 unit tests
-- [x] **Commit:** `d82f59b`
+- [x] **Commit:** `04cbd60`
 
 ### Phase 5D — Paperless Tools (`paperless_tools.py`) ✓
 
 - [x] `SearchPaperless`, `DownloadPaperless`
 - [x] 30 unit tests
-- [x] **Commit:** `929745f`
+- [x] **Commit:** `1062cef`
 
 ### Phase 5E — Extraction Tools ✓
 
 - [x] LiteParse service (`services/liteparse/`)
 - [x] PdfParser protocol (`pipelines/extraction/`)
 - [x] `ExtractDocument` tool
-- [x] **Commits:** `ab9c338`, `17a72bd`, `dfe785a`
+- [x] **Commits:** `2fdb7b9`, `fb5ebe6`, `558532d`
 
 ### Phase 5F — Utilities (`utilities.py`) ✓
 
 - [x] `Bash`, `WebFetch`, `ToolSearch`, `CallTool`, `AskUser`
 - [x] 32 unit tests + 3 integration tests
-- [x] **Commit:** `224decf`
+- [x] **Commit:** `94f4ea0`
 
 ### Phase 5G — Tool Registration + Wiring ✓
 
@@ -148,13 +148,13 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 
 - [x] `AgentState.route_to: str` field
 - [x] `RequestIngest(paperless_id, reason)` and `RequestWebSearch(query, reason)` routing tools
-- [x] **Commit:** `4bd90f0`
+- [x] **Commit:** `514cfd2`
 
 ### Phase 7B — PreviewDocument Tool ✓
 
 - [x] `PreviewDocument(doc_id, page_num?)` → `{url, markdown}`
 - [ ] Unit tests for PreviewDocument
-- [x] **Commit:** `4bd90f0`
+- [x] **Commit:** `514cfd2`
 
 ### Phase 7C — Prompt Split ✓
 
@@ -162,13 +162,13 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [x] `prompts/ingest.py` — download → extract → ingest pipeline, ingestion-only (no answering)
 - [x] `prompts/web.py` — external web search + summarization
 - [x] Deleted `prompts/decomposition.py`
-- [x] **Commit:** `4bd90f0`
+- [x] **Commit:** `514cfd2`
 
 ### Phase 7D — Per-Node Tool Groups ✓
 
 - [x] `MAIN_TOOLS` (12), `MAIN_DEFERRED` (1), `INGEST_TOOLS` (5), `WEB_TOOLS` (2)
 - [x] Removed legacy `EAGER_TOOLS`/`DEFERRED_TOOLS`
-- [x] **Commit:** `4bd90f0`
+- [x] **Commit:** `514cfd2`
 
 ### Phase 7E — Graph Rewrite ✓
 
@@ -182,7 +182,7 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [x] SearchIndex: index.md fallback when DB is empty
 - [x] `scripts/rebuild_index.py` — repopulate DB from vault wiki frontmatter
 - [x] `make rebuild-index` Makefile target
-- [x] **Commit:** `586ca69`
+- [x] **Commit:** `d6276bf`
 
 ### Phase 7F — Integration Testing
 
