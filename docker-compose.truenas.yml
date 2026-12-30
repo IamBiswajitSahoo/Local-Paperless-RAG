@@ -8,15 +8,16 @@ services:
     ports:
       - "9099:9099"
     environment:
-      - PIPELINES_API_KEY=<your-api-key>
-      - OLLAMA_URL=http://192.168.29.3:30068
-      - PAPERLESS_URL=http://192.168.29.3:30070
-      - PAPERLESS_TOKEN=<your-token>
-      - LITEPARSE_URL=http://192.168.29.3:8200
-      - CRAWL4AI_URL=http://192.168.29.3:11235
+      - PIPELINES_API_KEY=${PIPELINES_API_KEY:?set in .env}
+      - PREVIEW_SECRET=${PREVIEW_SECRET:?set in .env}
+      - OLLAMA_URL=${OLLAMA_URL:?set in .env}
+      - PAPERLESS_URL=${PAPERLESS_URL:?set in .env}
+      - PAPERLESS_TOKEN=${PAPERLESS_TOKEN:?set in .env}
+      - LITEPARSE_URL=${LITEPARSE_URL:?set in .env}
+      - CRAWL4AI_URL=${CRAWL4AI_URL:-}
       - PARSE_BACKEND=liteparse
-      - POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
-      - PIPELINES_URL=https://rag-pipeline.bsahoo.org
+      - POSTGRES_DSN=postgresql+asyncpg://rag:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/ragdb
+      - PIPELINES_URL=${PIPELINES_URL:?set in .env}
       - VAULT_ROOT=/data/vault
       - LLM_MODEL=gpt-oss:20b
       - LLM_CONTEXT_FRACTION=0.4
@@ -31,12 +32,10 @@ services:
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: rag
-      POSTGRES_PASSWORD: secret
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
       POSTGRES_DB: ragdb
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U rag -d ragdb"]
       interval: 10s

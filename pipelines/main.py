@@ -1,5 +1,6 @@
 """Uvicorn entrypoint — OpenAI-compatible API server for Open WebUI Pipelines."""
 
+import hmac
 import logging
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 
 from agent.context import set_preview_base_url
+from preview_auth import verify_preview
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -55,12 +57,11 @@ async def chat_completions(
     authorization: str = Header(default=""),
 ):
     """OpenAI-compatible chat completions endpoint with SSE streaming."""
-    # Auth check
+    # Auth check — an unset key rejects every request rather than disabling auth
     expected_key = os.getenv("PIPELINES_API_KEY", "")
-    if expected_key:
-        token = authorization.replace("Bearer ", "")
-        if token != expected_key:
-            raise HTTPException(status_code=401, detail="Invalid API key")
+    token = authorization.removeprefix("Bearer ")
+    if not expected_key or not hmac.compare_digest(token.encode(), expected_key.encode()):
+        raise HTTPException(status_code=401, detail="Invalid API key")
 
     body = await request.json()
 
@@ -86,13 +87,17 @@ async def chat_completions(
 
 
 @app.get("/preview/{doc_id}/{page_num}")
-async def preview_page(doc_id: int, page_num: int):
+async def preview_page(doc_id: int, page_num: int, expires: int = 0, sig: str = ""):
     """Render a single page of a document as a PNG image.
 
     Fetches the PDF from paperless-ngx on demand and renders the requested
     page. Used by the agent to show inline previews in Open WebUI when
-    text extraction produces poor results.
+    text extraction produces poor results. Requires a signed, unexpired URL
+    (see preview_auth).
     """
+    if not verify_preview(doc_id, page_num, expires, sig):
+        raise HTTPException(status_code=403, detail="Invalid or expired preview link")
+
     import fitz  # PyMuPDF
     from paperless.client import PaperlessClient, PaperlessClientError
 

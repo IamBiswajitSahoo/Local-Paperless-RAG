@@ -91,7 +91,7 @@ class AgentState(TypedDict):
 | Grep | Search file contents |
 | Glob | Find files by pattern |
 | SearchPaperless | Search paperless-ngx API |
-| PreviewDocument | Inline document page preview (markdown image URL) |
+| PreviewDocument | Inline document page preview (signed markdown image URL, expires after 1 hour) |
 | RequestIngest | **Routing tool** — triggers ingest subgraph |
 | RequestWebSearch | **Routing tool** — triggers web subgraph |
 | AskUser | Interrupt for user clarification |
@@ -150,13 +150,13 @@ Every wiki document has YAML frontmatter:
 ```yaml
 ---
 paperless_id: 48
-entity: Biswajit Sahoo
-doc_type: Aadhaar Card
-correspondent: Govt. of India
-created: '2013-11-03'
-tags: [Aadhar Card, Govt. Docs, Biswajit]
-summary: Aadhaar Card for Biswajit Sahoo with Aadhaar No. <redacted>.
-raw_path: raw/48-biswajit-sahoo-aadhar-card.pdf
+entity: Jane Doe
+doc_type: Passport
+correspondent: Passport Office
+created: '2020-01-01'
+tags: [Passport, Identity]
+summary: Passport for Jane Doe, valid until 2030-01-01.
+raw_path: raw/48-jane-doe-passport.pdf
 ---
 ```
 
@@ -170,9 +170,9 @@ The **vault files** (frontmatter + index.md) are the source of truth. Postgres i
 
 ```
 User → Open WebUI → POST /v1/chat/completions
-  → main_agent: SearchIndex("Biswajit Sahoo")
+  → main_agent: SearchIndex("Jane Doe")
     → DB hit (or index.md fallback) → found wiki_path
-  → main_agent: Read("wiki/documents/biswajit-sahoo-aadhar-card.md")
+  → main_agent: Read("wiki/documents/jane-doe-passport.md")
     → reads frontmatter + content
   → main_agent: responds with answer + [[wikilinks]]
   → END → SSE stream back to Open WebUI
@@ -212,6 +212,7 @@ User → "What is the current EUR to INR rate?"
 ```
 pipelines/
 ├── main.py                        # FastAPI entrypoint (OpenAI-compatible API)
+├── preview_auth.py                # Signed, expiring preview URLs (PREVIEW_SECRET)
 ├── pipelines/
 │   └── paperless_rag_pipeline.py  # Open WebUI pipeline adapter
 ├── agent/

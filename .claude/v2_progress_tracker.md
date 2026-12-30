@@ -192,6 +192,7 @@ Companion to `.claude/v2_plan.md`. Check items off as you complete them. Each ph
 - [~] Test: multi-document ingest — works but LLM sometimes only requests one document
 - [ ] Test: AskUser interrupt propagates through subgraph and resumes correctly
 - [ ] Test: large document ingestion completes full pipeline without skipping IngestDocument
+- [x] Preview links signed and expiring; chat auth rejects when the API key is unset
 - [ ] Test: PreviewDocument returns inline image markdown renderable in Open WebUI
 - [ ] **Commit:** pending
 

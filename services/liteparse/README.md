@@ -38,7 +38,7 @@ Multipart form upload. Parses a PDF and returns structured markdown.
 {
   "status": "healthy",
   "parse_backend": "liteparse",
-  "ocr_url": "http://192.168.29.3:8100/ocr"
+  "ocr_url": "http://<server-ip>:8100/ocr"
 }
 ```
 
@@ -61,7 +61,7 @@ npm install -g @llamaindex/liteparse
 uv sync
 
 # Start service
-PADDLEOCR_URL=http://192.168.29.3:8100/ocr uv run python server.py
+PADDLEOCR_URL=http://<server-ip>:8100/ocr uv run python server.py
 ```
 
 ## Run with Docker
@@ -69,7 +69,7 @@ PADDLEOCR_URL=http://192.168.29.3:8100/ocr uv run python server.py
 ```bash
 docker build -t liteparse-service .
 docker run -p 8200:8200 \
-  -e PADDLEOCR_URL=http://192.168.29.3:8100/ocr \
+  -e PADDLEOCR_URL=http://<server-ip>:8100/ocr \
   liteparse-service
 ```
 

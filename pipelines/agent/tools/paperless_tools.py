@@ -16,6 +16,7 @@ from langchain_core.tools import tool
 
 from agent.context import get_preview_base_url
 from paperless.client import PaperlessClient
+from preview_auth import sign_preview
 from ._vault import get_vault_root, to_vault_relative
 
 logger = logging.getLogger(__name__)
@@ -193,7 +194,9 @@ async def PreviewDocument(doc_id: int, page_num: int = 0) -> dict:
 
     The image is served by the existing GET /preview/{doc_id}/{page_num}
     endpoint — this tool just constructs the URL and markdown tag.
-    Use this to show document pages inline in the chat.
+    Use this to show document pages inline in the chat. Links are signed and
+    expire after an hour: copy the markdown exactly, and call this tool again
+    instead of reusing a link from earlier in the conversation.
 
     Args:
         doc_id: Paperless-ngx document ID.
@@ -206,7 +209,7 @@ async def PreviewDocument(doc_id: int, page_num: int = 0) -> dict:
         raise ValueError("page_num must be >= 0")
 
     base_url = get_preview_base_url()
-    url = f"{base_url}/preview/{doc_id}/{page_num}"
+    url = f"{base_url}/preview/{doc_id}/{page_num}?{sign_preview(doc_id, page_num)}"
     markdown = f"![Page {page_num} of document {doc_id}]({url})"
 
     return {"url": url, "markdown": markdown}

@@ -22,11 +22,11 @@ Key variables:
 
 ```env
 # ── External services (TrueNAS LAN IP) ───────────────────────
-OLLAMA_URL=http://192.168.29.3:30068
-PAPERLESS_URL=http://192.168.29.3:30070
+OLLAMA_URL=http://<server-ip>:30068
+PAPERLESS_URL=http://<server-ip>:30070
 PAPERLESS_TOKEN=<your-token>
-LITEPARSE_URL=http://192.168.29.3:8200
-CRAWL4AI_URL=http://192.168.29.3:11235
+LITEPARSE_URL=http://<server-ip>:8200
+CRAWL4AI_URL=http://<server-ip>:11235
 
 # ── Internal services (docker-compose network) ───────────────
 POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
@@ -34,7 +34,9 @@ POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
 # ── Model + auth ─────────────────────────────────────────────
 LLM_MODEL=gpt-oss:20b
 PIPELINES_API_KEY=<your-api-key>
-PIPELINES_URL=https://rag-pipeline.bsahoo.org
+PREVIEW_SECRET=<openssl rand -hex 32>   # signs preview image links
+POSTGRES_PASSWORD=<openssl rand -hex 32> # used by docker-compose.truenas.yml only
+PIPELINES_URL=https://rag.example.com
 
 # ── Vault ────────────────────────────────────────────────────
 VAULT_ROOT=./vault

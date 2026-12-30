@@ -1,274 +1,145 @@
 # Paperless RAG
 
-A local RAG (Retrieval-Augmented Generation) agent for [paperless-ngx](https://github.com/paperless-ngx/paperless-ngx) that lets you search, retrieve, and ask questions about your documents through a conversational chat interface.
+Self-hosted document Q&A for [Paperless-ngx](https://github.com/paperless-ngx/paperless-ngx), using local models through [Ollama](https://ollama.com). Ask a question in [Open WebUI](https://github.com/open-webui/open-webui), and the agent finds the document, reads it and answers with a citation.
 
-Runs entirely on your own hardware - no cloud APIs, no data leaves your network.
+Document text is processed only by services you host. The agent reaches the internet only when a question needs a web page.
 
-## How It Works
+> **Status:** the v2 rewrite is working, but integration testing is still in progress. See [Status](#status).
 
-```
-Open WebUI  ──▶  Pipelines Server (FastAPI)  ──▶  LangGraph ReAct Agent
-                        │                              │
-                        ▼                              ▼
-                   Postgres + pgvector            3 Tools:
-                   (documents, sections,          ├─ search_database
-                    pages, embeddings)            ├─ search_paperless
-                                                  └─ preview_document
-                                                       │
-                                          ┌────────────┼────────────┐
-                                          ▼            ▼            ▼
-                                       Ollama    Paperless-ngx   PDF Extraction
-                                      (LLM +      (source)      (PyMuPDF, OCR,
-                                     embeddings)                  PaddleOCR)
-```
+## Architecture
 
-The agent follows a simple ReAct loop:
+```mermaid
+flowchart TD
+    UI[Open WebUI] -->|OpenAI-compatible API| API[FastAPI server]
+    API --> MAIN[LangGraph main agent]
+    MAIN -->|document not in vault| ING[Ingestion subagent]
+    MAIN -->|needs outside information| WEB[Web-search subagent]
+    ING --> MAIN
+    WEB --> MAIN
 
-1. **User asks a question** about a document (e.g., "What's my property tax amount for 2025?")
-2. **Agent searches** the local database first, then paperless-ngx if needed
-3. **Documents are extracted** (digital PDF text, OCR for scanned docs, vision LLM for images)
-4. **Agent reads the content** and answers with specific values, citing page numbers
-5. **Conversation history persists** across messages via PostgreSQL checkpointer
-
-For general questions (greetings, knowledge questions), the agent responds directly without calling any tools.
-
-## Features
-
-- **Document search & Q&A** - Ask questions in natural language, get answers with citations
-- **Automatic extraction** - Handles digital PDFs, scanned documents, and mixed-mode files
-- **Smart classification** - Detects whether a PDF is digital, scanned, or mixed before processing
-- **OCR pipeline** - PaddleOCR (PPStructureV3) with GPU auto-detection for scanned documents
-- **Vision descriptions** - LLaVA generates descriptions for images and vector diagrams
-- **Document preview** - On-demand page rendering as PNG when OCR text is illegible
-- **Sectioning** - Large documents are split into sections with summaries for efficient retrieval
-- **Conversation memory** - Follow-up questions work without re-searching
-- **Streaming responses** - SSE streaming with thinking/reasoning token support
-- **OpenAI-compatible API** - Works with any client that speaks the OpenAI chat completions format
-
-## Document Storage Architecture
-
-When a document is indexed, it is broken down and stored across three tiers in PostgreSQL. Each tier serves a different purpose during retrieval, allowing the agent to answer questions efficiently without loading entire documents into the LLM context.
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                     DOCUMENT                            │
-│  Metadata: title, type, tags, correspondent, summary    │
-│  Used for: keyword search (SQL ILIKE), result ranking   │
-├─────────────────────────────────────────────────────────┤
-│                     SECTIONS                            │
-│  Label, page range, summary, summary_embedding (768d)   │
-│  Used for: large doc retrieval (>5 pages), navigation   │
-├──────────┬──────────┬──────────┬──────────┬─────────────┤
-│  Page 1  │  Page 2  │  Page 3  │  Page 4  │   ...       │
-│  text    │  text    │  text    │  text    │             │
-│  images  │  images  │  images  │  images  │             │
-│  embed.  │  embed.  │  embed.  │  embed.  │             │
-└──────────┴──────────┴──────────┴──────────┴─────────────┘
+    MAIN --> VAULT[(Markdown vault)]
+    MAIN --> PG[(PostgreSQL index)]
+    MAIN --> PL[Paperless-ngx]
+    ING --> PL
+    ING --> LP[LiteParse]
+    LP -->|scanned pages| OCR[PaddleOCR]
+    ING --> VAULT
+    ING --> PG
+    WEB --> C4[Crawl4AI]
 ```
 
-### Tier 1: Document
+All three agents use a local Ollama model and call their tools through standard LLM tool calling. There is no separate classifier: the main agent hands work to a subagent by calling a routing tool.
 
-The top-level record stores metadata pulled from paperless-ngx (title, document type, tags, correspondent) plus a generated summary. This tier powers the initial keyword search - `search_database` runs SQL ILIKE queries against the title (weighted 3x) and summary, requiring at least one title match to avoid false positives.
+## How it works
 
-### Tier 2: Section
+### Ingestion
 
-Documents with more than 2 pages are split into logical sections using a priority strategy:
+Ingestion runs on request, not on a schedule. When a question needs a document that is not in the vault yet, the ingestion subagent:
 
-1. **TOC detection** - Scans the first 3 pages for table-of-contents patterns (dotted leaders, aligned page numbers). If found, section boundaries come directly from the TOC.
-2. **LLM boundary detection** - If no TOC exists, page previews are sent to the LLM to identify logical section breaks (e.g., "Introduction", "Terms & Conditions").
-3. **Fixed groups** - Fallback: pages are grouped in chunks of 5 (configurable via `SECTION_GROUP_SIZE`).
+1. Downloads the PDF from Paperless-ngx.
+2. Extracts the text with LiteParse, which uses a PaddleOCR service for scanned pages.
+3. Writes Markdown files with YAML frontmatter, including a summary. Documents of four or more pages get one file per page.
+4. Updates the vault catalog, the entity page and the PostgreSQL index.
+5. Deletes its local PDF copy. Paperless-ngx keeps the original.
 
-Each section gets an LLM-generated summary enriched with image descriptions from its pages. The summary is embedded as a 768-dimensional vector (`nomic-embed-text`) for future semantic search.
+### Storage
 
-**Why sections matter:** When the agent searches for a large document (>5 pages), it returns section summaries instead of full page content. This keeps the LLM context manageable while still giving enough information to answer or ask the user to narrow down.
+- **Markdown vault:** the source of truth. Obsidian-style files linked with `[[wikilinks]]`.
+- **PostgreSQL:** a thin index of titles, tags, correspondents and file paths. `make rebuild-index` recreates it from the vault. Conversation state is stored here too.
 
-### Tier 3: Page
+### Retrieval
 
-Every page is stored individually with:
-- **text_content** - Extracted text (from PyMuPDF for digital, PaddleOCR for scanned)
-- **image_descriptions** - LLaVA-generated descriptions of images, figures, and rasterized vector diagrams
-- **source** - How the text was obtained (`digital`, `ocr`, or `paperless_cache`)
-- **content_embedding** - 768d vector embedding of the page text
+1. **Keyword search** over the index, weighting title matches 3, correspondent 2 and tags 1. If the database has no match, it searches the vault catalog.
+2. **Summaries** from the catalog and frontmatter, to pick the right document or page.
+3. **Full pages**, read only when needed to answer.
 
-For small documents (5 pages or fewer), the agent returns full page content directly - no need for the section layer. For larger documents, the agent can drill into specific pages after reviewing section summaries.
+There is no vector search yet.
 
-### Extraction Flow
+### Page previews
 
-```
-PDF from Paperless-ngx
-        │
-        ▼
- classify_pdf() ──▶ digital / scanned / mixed
-        │
-        ▼
- is_content_legible()  ──yes──▶  Use paperless cached text
-        │ no
-        ▼
- Extract per page type:
-   digital ──▶ PyMuPDF (text + images + diagram rasterization)
-   scanned ──▶ pdf2image + PaddleOCR (PPStructureV3)
-        │
-        ▼
- LLaVA describes images ──▶ build_sections() ──▶ generate summary
-        │
-        ▼
- Store: Document → Sections → Pages (with embeddings)
-```
+The agent can show a document page as an image in the chat. Preview links are signed and expire after an hour, so images in older chats stop loading. Ask again for a new one.
 
-The classifier examines image coverage per page to determine the extraction method. Mixed-mode PDFs (e.g., a scanned form with a digital cover page) are handled page-by-page, using the appropriate extractor for each. A post-extraction legibility check catches cases where even OCR produces garbage - the agent then falls back to rendering page previews as PNG images so the user can view the document visually.
+## Setup
 
-## Prerequisites
+You need these services running and reachable:
 
-These services must be running on your network (not included in docker-compose):
+| Service | Purpose |
+|---------|---------|
+| Ollama | Runs the language model (default `gpt-oss:20b`) |
+| Paperless-ngx | Document source |
+| Open WebUI | Chat interface |
+| LiteParse and PaddleOCR | PDF extraction; see `docker-compose.ocr.truenas.yml` and `services/` |
+| Crawl4AI | Web pages (optional) |
 
-| Service | Purpose | Default Port |
-|---------|---------|-------------|
-| **Ollama** | LLM inference + embeddings | `11434` |
-| **Paperless-ngx** | Document source | `8000` |
-| **Open WebUI** | Chat interface | `3000` |
-
-**Ollama models needed:**
-- `gpt-oss:20b` (or any chat model) - main reasoning
-- `llava:13b` - image descriptions
-- `nomic-embed-text` - embeddings
-
-## Quick Start
-
-### 1. Configure environment
+### 1. Configure
 
 ```bash
 cp .env.example .env
+openssl rand -hex 32   # run once for each secret below
 ```
 
-Edit `.env` with your network details:
-- Ollama and Paperless-ngx IP addresses
-- Paperless API token (get from Paperless-ngx admin)
-- `PIPELINES_URL` - externally reachable URL for document previews (use a domain if you need WAN access)
+| Variable | Description |
+|----------|-------------|
+| `OLLAMA_URL` | Ollama server |
+| `LLM_MODEL` | Ollama chat model |
+| `PAPERLESS_URL`, `PAPERLESS_TOKEN` | Paperless-ngx server and API token |
+| `LITEPARSE_URL`, `PARSE_BACKEND` | PDF extraction service and backend (`liteparse`) |
+| `CRAWL4AI_URL` | Crawl4AI server (optional) |
+| `PIPELINES_URL` | Address where browsers can reach this server, used in preview links |
+| `PIPELINES_API_KEY` | **Secret.** Open WebUI must send this key. If it is empty, every chat request is rejected |
+| `PREVIEW_SECRET` | **Secret.** Signs preview links |
+| `POSTGRES_PASSWORD` | **Secret.** Database password for `docker-compose.truenas.yml` |
+| `POSTGRES_DSN` | Database connection for running scripts outside Docker. Both compose files set their own |
+| `VAULT_ROOT` | Vault folder. Both compose files set their own |
 
-### 2. Deploy with Docker Compose
+`.env` is ignored by Git. Never commit real values.
+
+### 2. Start
+
+| File | Use |
+|------|-----|
+| `docker-compose.yml` | Local development; builds the image from source |
+| `docker-compose.truenas.yml` | Server deployment; uses the published image. Change the vault volume path to suit your server |
 
 ```bash
-docker compose -f docker-compose.truenas.yml up -d
+docker compose up -d --build                             # local
+docker compose -f docker-compose.truenas.yml up -d       # server
 ```
-
-This starts:
-- **Pipelines server** on port `9099` - the FastAPI backend
-- **PostgreSQL + pgvector** on port `5432` - document store with vector embeddings
 
 ### 3. Connect Open WebUI
 
-In Open WebUI:
-1. Go to **Admin Settings** > **Connections**
-2. Click **Add OpenAI API**
-3. Set URL to `http://<your-ip>:9099` and API key to the value of `PIPELINES_API_KEY`
-4. **Paperless RAG** will appear as a selectable model
+In the admin settings, under **Connections**, add an OpenAI API connection to `http://<server-ip>:9099` with your `PIPELINES_API_KEY`. **Paperless RAG** then appears in the model list.
 
-### 4. Verify
+## Development
 
 ```bash
-# Health check
-curl http://<your-ip>:9099/health
-
-# Visit the landing page
-open http://<your-ip>:9099/
-```
-
-## Local Development
-
-```bash
-# Start a local postgres
-docker run -d --name rag-postgres \
-  -e POSTGRES_USER=rag -e POSTGRES_PASSWORD=secret -e POSTGRES_DB=ragdb \
-  -p 5432:5432 pgvector/pgvector:pg16
-
-# Configure .env (POSTGRES_DSN must use localhost, not "postgres")
-cp .env.example .env
-
-# Install dependencies
 uv sync
-
-# Run migrations
-uv run python scripts/run_migrations.py
-
-# Check connectivity to Ollama, Paperless, Postgres
-uv run python scripts/check_health.py
-
-# Test the agent directly (uses in-memory checkpointer)
-uv run python scripts/test_agent.py "Show me my electricity bill"
-
-# Start the server
-uv run uvicorn main:app --host 0.0.0.0 --port 9099 --app-dir pipelines
+make test                           # full suite; starts a temporary PostgreSQL in Docker
+make test-unit                      # skips the database tests
+make run-test q="your question"     # ask the agent from the command line
 ```
-
-## Project Structure
 
 ```
 pipelines/
-├── agent/                # LangGraph ReAct agent
-│   ├── graph.py          # 2-node graph: agent_node <-> tool_node -> END
-│   ├── llm.py            # LLM factory with auto-detected context limits
-│   ├── state.py          # AgentState (messages list)
-│   ├── context.py        # Request-scoped context vars (preview base URL)
-│   ├── nodes/
-│   │   └── search_node.py
-│   ├── tools/
-│   │   └── paperless_tools.py
-│   └── prompts/
-│       └── decomposition.py
-├── extraction/           # PDF extraction pipeline
-│   ├── router.py         # Classify: digital / scanned / mixed
-│   ├── digital.py        # PyMuPDF text + images + diagram rasterization
-│   ├── scanned.py        # pdf2image + PaddleOCR
-│   ├── ocr.py            # PaddleOCR singleton (PPStructureV3)
-│   ├── vision.py         # LLaVA image descriptions
-│   ├── embedding.py      # nomic-embed-text via Ollama
-│   ├── sectioner.py      # TOC detection + section grouping
-│   └── models.py         # ExtractedPage, SectionInfo
-├── store/                # Postgres + pgvector
-│   ├── db.py             # Async engine + migrations
-│   ├── models.py         # ORM: Document, Section, Page
-│   ├── document_store.py # CRUD + ILIKE search
-│   └── migrations/
-├── paperless/            # Paperless-ngx API client
-│   ├── client.py
-│   └── models.py
-├── main.py               # FastAPI server
-├── static/index.html     # Landing page
-├── pipelines/
-│   └── paperless_rag_pipeline.py  # Pipeline: checkpointer + SSE streaming
-└── Dockerfile
+├── main.py            FastAPI server
+├── preview_auth.py    Signed preview links
+├── agent/             LangGraph graph, prompts and tools
+├── extraction/        LiteParse client
+├── paperless/         Paperless-ngx API client
+├── pipelines/         Streaming adapter for Open WebUI
+└── store/             PostgreSQL index
+services/              LiteParse and PaddleOCR services
+vault/                 Vault schema and workflows
+archive/v1/            Previous design, kept for reference
 ```
 
-## Environment Variables
+More detail: [architecture](.claude/v2_architecture.md) and [run instructions](.claude/run_instructions.md).
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `OLLAMA_URL` | Ollama server URL | `http://localhost:11434` |
-| `PAPERLESS_URL` | Paperless-ngx URL | - |
-| `PAPERLESS_TOKEN` | Paperless API token | - |
-| `POSTGRES_DSN` | PostgreSQL connection string | - |
-| `PIPELINES_URL` | Externally reachable URL for preview images | `http://localhost:9099` |
-| `PIPELINES_API_KEY` | API key (must match Open WebUI config) | - |
-| `LLM_MODEL` | Ollama chat model | `gpt-oss:20b` |
-| `VISION_MODEL` | Ollama vision model | `llava:13b` |
-| `EMBED_MODEL` | Ollama embedding model | `nomic-embed-text` |
-| `LLM_CONTEXT_FRACTION` | Fraction of model context to use | `0.4` |
-| `OCR_DPI` | DPI for scanned page rendering | `200` |
-| `PREVIEW_DPI` | DPI for preview image rendering | `150` |
-| `VISION_LLM_ENABLED` | Enable LLaVA image descriptions | `true` |
-| `TZ` | Timezone for date/time in system prompt | `Asia/Kolkata` |
+## Status
 
-## Tech Stack
-
-- **Python 3.12** with async throughout
-- **LangGraph** - ReAct agent orchestration
-- **FastAPI** - OpenAI-compatible API server
-- **Ollama** - Local LLM inference
-- **PostgreSQL + pgvector** - Document storage + vector embeddings
-- **PyMuPDF** - PDF text extraction + page rendering
-- **PaddleOCR** - OCR for scanned documents
-- **SQLAlchemy** (async) - Database ORM
-- **uv** - Package management
+- **Working:** vault questions, on-request ingestion and signed previews at the API level.
+- **Still being tested:** pausing to ask the user a question, large documents, and previews inside Open WebUI.
+- **Known issue:** when asked for several documents at once, the model sometimes ingests only one.
 
 ## License
 

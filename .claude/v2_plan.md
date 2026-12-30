@@ -108,7 +108,7 @@ This is a **guide-along project** — Claude provides step-by-step guidance; the
 - Extraction uses **protocol pattern**: `PdfParser` protocol in `pipelines/extraction/protocol.py`, concrete `LiteParseParser` HTTP client in `pipelines/extraction/liteparse.py`, factory in `pipelines/extraction/__init__.py` reads `PARSE_BACKEND` env var. Swap parser by deploying a new service + changing the env var — zero changes to tool code.
 - LiteParse runs as a **separate FastAPI service** (`services/liteparse/`) — Python server wrapping the `liteparse` Python package (which shells out to the Node `lit` CLI). Dockerfile installs Node.js + `@llamaindex/liteparse` alongside Python. Same pattern as `services/liteparse-paddleocr/`.
 - Service contract: `POST /parse` (multipart PDF upload) → `{text, pages, page_count, method}`, `GET /health` → `{status, device}`. The service configures OCR internally via `PADDLEOCR_URL` env var passed to `LiteParse(ocr_server_url=...)`.
-- `LITEPARSE_URL` env var points the main app at the LiteParse service (e.g. `http://192.168.29.3:8200`)
+- `LITEPARSE_URL` env var points the main app at the LiteParse service (e.g. `http://<server-ip>:8200`)
 
 **Implementation phases:** 5A (file) → 5B (vault) → 5C (index) → 5D (paperless) → 5E (extraction) → 5F (utilities) → 5G (wiring). See `v2_progress_tracker.md` for the detailed checklist.
 
