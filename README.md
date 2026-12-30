@@ -65,7 +65,7 @@ You need these services running and reachable:
 
 | Service | Purpose |
 |---------|---------|
-| Ollama | Runs the language model (default `gpt-oss:20b`) |
+| Ollama | Runs the language model (default `qwen3.5:9b`) |
 | Paperless-ngx | Document source |
 | Open WebUI | Chat interface |
 | LiteParse and PaddleOCR | PDF extraction; see `docker-compose.ocr.truenas.yml` and `services/` |

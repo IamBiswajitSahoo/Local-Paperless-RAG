@@ -19,7 +19,7 @@ Local RAG agent for **paperless-ngx** documents. Users interact via **Open WebUI
 │       │       └── web_subgraph (external web search)              │
 │       │                                                           │
 │       ├──→ Postgres (:5432)  — thin wiki_index (rebuildable cache)│
-│       ├──→ Ollama (:30068)   — gpt-oss:20b (reasoning)           │
+│       ├──→ Ollama (:30068)   — qwen3.5:9b  (reasoning)           │
 │       ├──→ Paperless-ngx (:30070) — document search + download   │
 │       ├──→ LiteParse (:8200) — PDF → markdown extraction         │
 │       │       └──→ PaddleOCR (:8100) — OCR for scanned pages     │

@@ -75,7 +75,7 @@ async def check_postgres(name: str, config: dict) -> bool:
 
 async def check_ollama_model() -> None:
     url = os.getenv("OLLAMA_URL", "http://localhost:11434")
-    model = os.getenv("LLM_MODEL", "gpt-oss:20b")
+    model = os.getenv("LLM_MODEL", "qwen3.5:9b")
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(f"{url}/api/tags")

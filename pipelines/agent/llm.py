@@ -13,7 +13,7 @@ from langchain_ollama import ChatOllama
 logger = logging.getLogger(__name__)
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
-LLM_MODEL = os.getenv("LLM_MODEL", "gpt-oss:20b")
+LLM_MODEL = os.getenv("LLM_MODEL", "qwen3.5:9b")
 
 # What fraction of the model's max context to actually use.
 # Local models degrade ("lost in the middle") well before hitting the hard limit.

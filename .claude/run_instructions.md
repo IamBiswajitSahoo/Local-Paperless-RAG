@@ -4,7 +4,7 @@
 
 - **Docker** and **Docker Compose** installed
 - The following services already running on TrueNAS:
-  - **Ollama** with model: `gpt-oss:20b` (or your configured `LLM_MODEL`)
+  - **Ollama** with model: `qwen3.5:9b` (or your configured `LLM_MODEL`)
   - **Paperless-ngx** with an API token configured
   - **Open WebUI** for the chat interface
   - **LiteParse** + **PaddleOCR** for PDF extraction
@@ -32,7 +32,7 @@ CRAWL4AI_URL=http://<server-ip>:11235
 POSTGRES_DSN=postgresql+asyncpg://rag:secret@postgres:5432/ragdb
 
 # ── Model + auth ─────────────────────────────────────────────
-LLM_MODEL=gpt-oss:20b
+LLM_MODEL=qwen3.5:9b
 PIPELINES_API_KEY=<your-api-key>
 PREVIEW_SECRET=<openssl rand -hex 32>   # signs preview image links
 POSTGRES_PASSWORD=<openssl rand -hex 32> # used by docker-compose.truenas.yml only
@@ -191,7 +191,7 @@ All on TrueNAS at LAN IP:
 
 | Service | Port | Purpose |
 |---------|------|---------|
-| Ollama | `:30068` | LLM inference (`gpt-oss:20b`) |
+| Ollama | `:30068` | LLM inference (`qwen3.5:9b`) |
 | Paperless-ngx | `:30070` | Document source, search, download |
 | Open WebUI | `:3000` | Chat UI |
 | LiteParse | `:8200` | PDF → markdown extraction |

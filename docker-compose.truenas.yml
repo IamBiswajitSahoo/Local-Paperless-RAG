@@ -19,7 +19,7 @@ services:
       - POSTGRES_DSN=postgresql+asyncpg://rag:${POSTGRES_PASSWORD:?set in .env}@postgres:5432/ragdb
       - PIPELINES_URL=${PIPELINES_URL:?set in .env}
       - VAULT_ROOT=/data/vault
-      - LLM_MODEL=gpt-oss:20b
+      - LLM_MODEL=${LLM_MODEL:-qwen3.5:9b}
       - LLM_CONTEXT_FRACTION=0.4
     volumes:
       - /mnt/NAS_FastStorage_1TB/NAS_Apps_Data/LocalRAG/ingestion_data/vault:/data/vault
